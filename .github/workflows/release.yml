@@ -189,9 +189,27 @@ jobs:
           name: windows
           path: dist/*.zip
 
+  # The offensive toolkit bundle (#20): a reproducible archive of the pinned release-binary tools
+  # (ffuf, sqlmap, nuclei, httpx, gobuster, feroxbuster), published alongside the harness so the
+  # sandbox can mount it. Built on Linux x86_64; each download is pinned by SHA-256 in build.sh.
+  toolkit:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - name: Build the toolkit bundle
+        run: bash packaging/toolkit/build.sh "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: toolkit
+          path: dist/breacher-toolkit-*.tar.gz
+
   # Checksums, manifests and notes: rendered on every run, published only for a tag.
   release:
-    needs: [version, linux, macos, windows]
+    needs: [version, linux, macos, windows, toolkit]
     runs-on: ubuntu-latest
     permissions:
       contents: write
