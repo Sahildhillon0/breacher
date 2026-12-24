@@ -333,7 +333,7 @@ impl Sandbox for FakeSandbox {
             lsp: false,
             services: true,
             toolkit: Vec::new(),
-            actions: SandboxActionKind::ALL.into_iter().filter(|kind| !kind.is_lsp()).collect(),
+            actions: SandboxActionKind::ALL.into_iter().filter(|kind| !kind.is_lsp() && !kind.needs_proxy()).collect(),
         }
     }
 
@@ -364,6 +364,9 @@ impl Sandbox for FakeSandbox {
             | SandboxAction::References { .. }
             | SandboxAction::Hover { .. } => {
                 return Err(SandboxError::Unsupported("the fake sandbox runs no language servers".into()));
+            }
+            SandboxAction::Intercepted | SandboxAction::Replay { .. } => {
+                return Err(SandboxError::Unsupported("the fake sandbox has no intercepting proxy".into()));
             }
             SandboxAction::ReadFile { ref path }
             | SandboxAction::WriteFile { ref path, .. }

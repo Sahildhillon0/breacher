@@ -23,7 +23,16 @@ async fn it_describes_itself_as_isolated() {
     assert_eq!(caps.backend == "bubblewrap", sb.has_cgroup(), "the name must say when there is no cgroup");
     assert!(caps.isolated, "isolated once Landlock and seccomp are applied");
     assert_eq!(caps.network, breacher_contracts::NetworkAccess::Controlled(breacher_contracts::NetworkPolicy::Off));
-    assert_eq!(caps.actions, SandboxActionKind::ALL.to_vec());
+    // Without an engagement scope, the intercepting-proxy actions (#22) aren't offered.
+    let base: Vec<_> = SandboxActionKind::ALL.into_iter().filter(|k| !k.needs_proxy()).collect();
+    assert_eq!(caps.actions, base);
+    // With a scope, they are.
+    sb.set_scope(Some(breacher_contracts::Scope::empty()));
+    let scoped = sb.capabilities().actions;
+    assert!(
+        scoped.contains(&SandboxActionKind::Intercepted) && scoped.contains(&SandboxActionKind::Replay),
+        "a scoped sandbox offers the intercepting-proxy actions"
+    );
 }
 
 #[tokio::test]

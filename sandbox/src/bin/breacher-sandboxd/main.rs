@@ -106,7 +106,7 @@ mod daemon {
     use crate::job::{End, Table, Tail, decode, no_such_job};
     use crate::jobs::{self, Capture, Spec, Supervisors};
     use crate::lsp::{Files, Lsp, Spawn, Transport, on_path};
-    use crate::network::{self, Forwarder};
+    use crate::network::{self, Forwarder, Tubes};
     use crate::protocol::{FrameError, FromDaemon, Limits, Op, Reply, Rlimits, ToDaemon, VERSION, read_frame};
     use crate::repomap;
     use crate::service::{self, Service as DaemonService};
@@ -174,7 +174,16 @@ mod daemon {
                 None
             }
         };
-        if out.send(FromDaemon::Hello { version: VERSION, layers }).is_err() {
+        // The scope-checked SOCKS proxy for target connections (Stage 19, #22), bound now so no
+        // command can take its port first. The host enforces the scope on every CONNECT.
+        let socks = match network::start_socks(supervisors.clone()).await {
+            Ok(port) => Some(port),
+            Err(err) => {
+                log(format_args!("cannot start the SOCKS proxy: {err}"));
+                None
+            }
+        };
+        if out.send(FromDaemon::Hello { version: VERSION, layers, socks }).is_err() {
             return 4;
         }
         log(format_args!("ready"));
@@ -184,14 +193,18 @@ mod daemon {
         // A language server runs for the whole session: its CPU time is limited like a long build's.
         let mut server_rlimits = limits.rlimits;
         server_rlimits.cpu_secs = server_rlimits.cpu_secs.max(limits.background_max_timeout_ms / 1000);
+        // The CA trust variables for the intercepting proxy (Stage 19, #22), built once: the CA was
+        // mounted read-only into the sandbox by the host.
+        let ca_env = network::ca_env();
         let spawner = DaemonSpawn {
             supervisors: supervisors.clone(),
             rlimits: server_rlimits,
             self_exe: self_exe.clone(),
             confine: landlock_ok,
-            env: lasting_env(forwarder.as_ref()),
+            env: lasting_env(forwarder.as_ref(), &ca_env),
         };
         let lsp = Arc::new(Lsp::new(PathBuf::from(files::WORKSPACE), limits.lsp.clone(), Box::new(spawner)));
+        let supervisors_for_tubes = supervisors.clone();
         let mut daemon = Daemon {
             out,
             limits,
@@ -204,6 +217,8 @@ mod daemon {
             background,
             foreground: None,
             forwarder,
+            tubes: Tubes::new(supervisors_for_tubes),
+            ca_env,
             confine: landlock_ok,
             terminal: None,
             services: std::collections::HashMap::new(),
@@ -251,8 +266,10 @@ mod daemon {
     /// The proxy variables for what runs on when the network's policy changes (a service, a
     /// language server): given even while the network is off, when the port closes every
     /// connection, since a running program can't be given them later.
-    fn lasting_env(forwarder: Option<&Forwarder>) -> Vec<(String, String)> {
-        if forwarder.is_some() { network::env() } else { Vec::new() }
+    fn lasting_env(forwarder: Option<&Forwarder>, ca_env: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env = if forwarder.is_some() { network::env() } else { Vec::new() };
+        env.extend(ca_env.iter().cloned());
+        env
     }
 
     /// Builds a repo map on a thread of its own: the walk lists and reads files without a pause,
@@ -399,6 +416,10 @@ mod daemon {
         background: Table,
         /// `127.0.0.1:3128`, if it could be bound.
         forwarder: Option<Forwarder>,
+        /// The raw tubes open inside the sandbox (Stage 19, #22).
+        tubes: Tubes,
+        /// The CA trust variables for the intercepting proxy (Stage 19, #22), empty if none.
+        ca_env: Vec<(String, String)>,
         /// The agent's foreground command, if one is running.
         foreground: Option<Foreground>,
         /// Whether the agent's commands get their own Landlock layer (the daemon's is enforced).
@@ -417,9 +438,13 @@ mod daemon {
     }
 
     impl Daemon {
-        /// The proxy variables, while the network is on.
+        /// The proxy variables (while the network is on) and the intercept CA variables (always, if
+        /// a CA was injected).
         fn network_env(&self) -> Vec<(String, String)> {
-            if self.forwarder.as_ref().is_some_and(Forwarder::is_on) { network::env() } else { Vec::new() }
+            let mut env =
+                if self.forwarder.as_ref().is_some_and(Forwarder::is_on) { network::env() } else { Vec::new() };
+            env.extend(self.ca_env.iter().cloned());
+            env
         }
 
         fn reply(&self, id: u64, reply: Reply) {
@@ -450,6 +475,8 @@ mod daemon {
         /// Stops the foreground command, every background job and the terminal (saying `why`),
         /// and waits for them to end.
         async fn stop_all(&mut self, why: &str) {
+            // Target tubes close on reset (Stage 19, #22): they are not the agent's jobs.
+            self.tubes.stop_all();
             if let Some(open) = self.terminal.take() {
                 open.close(why).await;
             }
@@ -491,6 +518,17 @@ mod daemon {
                     self.reply(id, Reply::Done);
                 }
                 Op::Action { action } => self.act(id, action).await,
+                Op::TubeOpen { tube, host, port } => match self.tubes.open(tube, host, port).await {
+                    Ok(local) => {
+                        log(format_args!("tube {tube} opened on 127.0.0.1:{local}"));
+                        self.reply(id, Reply::Port { port: local });
+                    }
+                    Err(err) => self.reply(id, Reply::Error { message: format!("the tube couldn't open: {err}") }),
+                },
+                Op::TubeClose { tube } => {
+                    self.tubes.close(tube);
+                    self.reply(id, Reply::Done);
+                }
                 Op::TerminalOpen { terminal, size } => self.open_terminal(id, terminal, size),
                 Op::TerminalInput { terminal, data } => match self.live_terminal(terminal) {
                     // Answered by the terminal once written.
@@ -596,7 +634,7 @@ mod daemon {
             if self.services.len() >= MAX_SERVICES {
                 return self.reply(id, Reply::Error { message: "too many services are running".into() });
             }
-            let mut env = lasting_env(self.forwarder.as_ref());
+            let mut env = lasting_env(self.forwarder.as_ref(), &self.ca_env);
             env.extend(spec.env.iter().cloned());
             let mut command = vec![spec.program];
             command.extend(spec.args.iter().cloned());
@@ -631,6 +669,12 @@ mod daemon {
                         self.start_foreground(id, command, dir, timeout_ms).await;
                     }
                 }
+                SandboxAction::Intercepted | SandboxAction::Replay { .. } => self.outcome(
+                    id,
+                    Outcome::Failed {
+                        message: "the intercepting proxy is handled on the host, not the daemon".into(),
+                    },
+                ),
                 SandboxAction::JobStatus { job } => self.outcome(id, self.background.answer(&job, None)),
                 SandboxAction::JobOutput { job, tail_bytes } => {
                     self.outcome(id, self.background.answer(&job, Some(tail_bytes)));

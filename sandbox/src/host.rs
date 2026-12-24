@@ -602,7 +602,7 @@ impl Sandbox for HostSandbox {
             lsp: true,
             services: true,
             toolkit: Vec::new(),
-            actions: SandboxActionKind::ALL.to_vec(),
+            actions: SandboxActionKind::ALL.into_iter().filter(|kind| !kind.needs_proxy()).collect(),
         }
     }
 
@@ -651,6 +651,9 @@ impl Sandbox for HostSandbox {
             SandboxAction::JobStatus { job } => self.answer(&job, None),
             SandboxAction::JobOutput { job, tail_bytes } => self.answer(&job, Some(tail_bytes)),
             SandboxAction::JobStop { job } => self.stop_job(&job).await,
+            SandboxAction::Intercepted | SandboxAction::Replay { .. } => {
+                return Err(SandboxError::Unsupported("the host sandbox has no intercepting proxy".into()));
+            }
             SandboxAction::ReadFile { path } => {
                 let Some(path) = self.resolve(&path) else { return outside() };
                 self.read(&path).await

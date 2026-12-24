@@ -34,11 +34,12 @@ use breacher_contracts::{Outcome, SandboxAction, SandboxEvent, ServiceSpec, Term
 
 use crate::lsp::LspConfig;
 
-/// The protocol version both ends must agree on. 9: a timeout carries what the command had
-/// printed; 8: services (`Op::ServiceOpen` and friends);
+/// The protocol version both ends must agree on. 10: target connections (Stage 19 #22: raw tubes
+/// and the in-sandbox SOCKS proxy, and the SOCKS port in the handshake); 9: a timeout carries what
+/// the command had printed; 8: services (`Op::ServiceOpen` and friends);
 /// 6: language servers (`Limits::lsp`, and the language-server actions); 5: `Patch`, and reads
 /// carry the file's hash.
-pub(crate) const VERSION: u32 = 9;
+pub(crate) const VERSION: u32 = 10;
 
 /// The largest frame either end sends or accepts, in bytes (the JSON body, without the prefix).
 pub(crate) const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -130,6 +131,11 @@ pub(crate) enum Op {
     TerminalResize { terminal: u64, size: TerminalSize },
     /// End the terminal and everything it started. Answered once they are gone.
     TerminalClose { terminal: u64 },
+    /// Open a raw tube (Stage 19 #22): bind a `127.0.0.1` port inside the sandbox that forwards to
+    /// `host:port` on the host (scope-checked there). Answered with [`Reply::Port`], the local port.
+    TubeOpen { tube: u64, host: String, port: u16 },
+    /// Close a tube opened with [`Op::TubeOpen`]. Answered once its listener is gone.
+    TubeClose { tube: u64 },
     /// Start a service (a program and its arguments, in `/workspace`), with the client's id
     /// for it. Answered once it has started.
     ServiceOpen { service: u64, spec: ServiceSpec },
@@ -156,8 +162,15 @@ pub(crate) struct ActiveLayers {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum FromDaemon {
-    /// The answer to [`ToDaemon::Hello`].
-    Hello { version: u32, layers: ActiveLayers },
+    /// The answer to [`ToDaemon::Hello`]. `socks` is the `127.0.0.1` SOCKS5 port the daemon bound
+    /// inside the sandbox for scope-checked target connections (Stage 19 #22), or `None` if it
+    /// couldn't bind one.
+    Hello {
+        version: u32,
+        layers: ActiveLayers,
+        #[serde(default)]
+        socks: Option<u16>,
+    },
     /// The answer to the request with this id.
     Reply { id: u64, reply: Reply },
     /// An unsolicited event (job completion, network request).
@@ -190,6 +203,8 @@ pub(crate) enum Reply {
     Timeout { stdout: String, stderr: String, truncated: bool },
     /// The request was cancelled and its command killed.
     Cancelled,
+    /// A port was bound inside the sandbox (a tube's local port, Stage 19 #22).
+    Port { port: u16 },
     /// A `Reset` or `Ping` succeeded.
     Done,
     /// The daemon could not handle the request.
@@ -380,6 +395,8 @@ mod tests {
                 op: Op::TerminalResize { terminal: 1, size: TerminalSize { cols: 1, rows: 2 } },
             },
             ToDaemon::Request { id: 14, op: Op::TerminalClose { terminal: 1 } },
+            ToDaemon::Request { id: 18, op: Op::TubeOpen { tube: 3, host: "target.test".into(), port: 1337 } },
+            ToDaemon::Request { id: 19, op: Op::TubeClose { tube: 3 } },
             ToDaemon::Request {
                 id: 15,
                 op: Op::ServiceOpen {
@@ -401,7 +418,12 @@ mod tests {
             assert_eq!(round_trip(&msg).await, msg);
         }
         let from = [
-            FromDaemon::Hello { version: VERSION, layers: ActiveLayers { landlock: true, seccomp: true } },
+            FromDaemon::Hello {
+                version: VERSION,
+                layers: ActiveLayers { landlock: true, seccomp: true },
+                socks: Some(41080),
+            },
+            FromDaemon::Reply { id: 6, reply: Reply::Port { port: 54321 } },
             FromDaemon::Reply {
                 id: 1,
                 reply: Reply::Outcome { outcome: Outcome::Written { bytes: 3 }, truncated: false },

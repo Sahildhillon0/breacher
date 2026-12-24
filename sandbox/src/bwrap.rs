@@ -44,7 +44,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -55,9 +55,10 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 
 use breacher_contracts::{
-    ActionId, CheckpointId, JobId, NetRequest, NetworkAccess, NetworkPolicy, Observation, OpenService, OpenTerminal,
-    Outcome, Protection, ProtectionKind, Sandbox, SandboxAction, SandboxActionKind, SandboxCapabilities, SandboxError,
-    SandboxEvent, Service, ServiceEvent, ServiceSpec, Terminal, TerminalEvent, TerminalSize, WorkspaceDiff,
+    ActionId, CheckpointId, HttpExchange, JobId, NetRequest, NetworkAccess, NetworkPolicy, Observation, OpenService,
+    OpenTerminal, Outcome, Protection, ProtectionKind, ReplayRequest, Sandbox, SandboxAction, SandboxActionKind,
+    SandboxCapabilities, SandboxError, SandboxEvent, Service, ServiceEvent, ServiceSpec, Terminal, TerminalEvent,
+    TerminalSize, TubeInfo, TubeTarget, WorkspaceDiff,
 };
 
 use crate::JobLimits;
@@ -66,6 +67,9 @@ use crate::proxy::Proxy;
 
 /// Where the network proxy's directory is mounted inside the sandbox.
 const PROXY_INSIDE: &str = "/run/breacher";
+/// The file name of the intercepting proxy's CA certificate (public) in the proxy's directory. The
+/// CA private key stays on the host and is never written here (Stage 19, #22).
+const CA_FILE: &str = "breacher-ca.pem";
 /// The home of the user's terminal inside the sandbox; agent commands can't reach it.
 const TERMINAL_HOME: &str = "/breacher-home";
 /// Where the daemon binary is mounted inside the sandbox.
@@ -250,6 +254,13 @@ struct Inner {
     jobs: Jobs,
     /// The network proxy (D-064). Its policy is the sandbox's network policy.
     proxy: Proxy,
+    /// The SOCKS port the daemon bound inside the sandbox (Stage 19, #22), `0` until a daemon has
+    /// answered the handshake (or if it couldn't bind one).
+    socks_port: AtomicU32,
+    /// Whether an engagement scope is set: target tubes and SOCKS are only offered then (#22).
+    has_scope: AtomicBool,
+    /// The last id given to a raw tube (#22).
+    tubes: AtomicU64,
     /// Daemons started so far. Each one's job ids get a different prefix (`j1`, then `2-j1`, …),
     /// so a restarted daemon never reuses an id the agent already has.
     generation: AtomicU64,
@@ -410,7 +421,16 @@ impl BwrapSandbox {
         // The proxy's private directory goes where the user's runtime files do.
         let base = config.runtime_dir.clone().unwrap_or_else(std::env::temp_dir);
         let proxy = Proxy::new(&base, config.hosts.clone(), events.clone());
+        let has_scope = config.scope.is_some();
         proxy.set_scope(config.scope.clone());
+        // Write the intercepting proxy's CA certificate (public only) into the proxy's directory,
+        // which is mounted read-only into the sandbox, so in-sandbox clients can trust the
+        // intercepted TLS (Stage 19, #22). The CA private key stays on the host, in the proxy.
+        if let (Some(dir), Some(pem)) = (proxy.dir(), proxy.ca_pem()) {
+            if let Err(err) = std::fs::write(dir.join(CA_FILE), pem) {
+                tracing::warn!(target: "breacher_sandbox", "couldn't write the intercept CA: {err}");
+            }
+        }
         let checkpoints =
             config.checkpoints.as_ref().map(|c| crate::checkpoint::Checkpoints::new(&workspace, c)).transpose()?;
         let toolkit = config.toolkit.as_deref().and_then(crate::toolkit::Toolkit::load);
@@ -429,6 +449,9 @@ impl BwrapSandbox {
                 events,
                 jobs: Jobs::default(),
                 proxy,
+                socks_port: AtomicU32::new(0),
+                has_scope: AtomicBool::new(has_scope),
+                tubes: AtomicU64::new(0),
                 generation: AtomicU64::new(0),
                 terminals: AtomicU64::new(0),
                 services: AtomicU64::new(0),
@@ -754,9 +777,10 @@ impl Inner {
             SandboxError::Unavailable(format!("the sandbox did not start: {why}{logs}"))
         };
         match tokio::time::timeout(START_TIMEOUT, hello).await {
-            Ok(Ok(FromDaemon::Hello { version, layers })) if version == VERSION => {
+            Ok(Ok(FromDaemon::Hello { version, layers, socks })) if version == VERSION => {
                 self.landlock.store(layers.landlock, Ordering::Relaxed);
                 self.seccomp.store(layers.seccomp, Ordering::Relaxed);
+                self.socks_port.store(u32::from(socks.unwrap_or(0)), Ordering::Relaxed);
                 self.started.store(true, Ordering::Relaxed);
             }
             Ok(Ok(FromDaemon::Hello { version, .. })) => {
@@ -1245,7 +1269,7 @@ fn observed(
         Reply::Cancelled => {
             Ok(Observation { duration_ms, ..Observation::failed(id, "the command was stopped by a reset") })
         }
-        Reply::Done => Ok(Observation::new(id, Outcome::Failed { message: "no result".into() })),
+        Reply::Done | Reply::Port { .. } => Ok(Observation::new(id, Outcome::Failed { message: "no result".into() })),
         Reply::Error { message } => Err(SandboxError::Unavailable(message)),
     }
 }
@@ -1284,7 +1308,11 @@ impl Sandbox for BwrapSandbox {
             lsp: true,
             services: landlock || !self.inner.started.load(Ordering::Relaxed),
             toolkit: self.inner.toolkit.as_ref().map(|t| t.ids().to_vec()).unwrap_or_default(),
-            actions: SandboxActionKind::ALL.to_vec(),
+            actions: {
+                // The intercepting-proxy actions (#22) are offered only while an engagement scope is set.
+                let scoped = self.inner.has_scope.load(Ordering::Relaxed);
+                SandboxActionKind::ALL.into_iter().filter(|kind| !kind.needs_proxy() || scoped).collect()
+            },
         }
     }
 
@@ -1305,6 +1333,26 @@ impl Sandbox for BwrapSandbox {
         let config = &self.inner.config;
         if let SandboxAction::RepoMap { .. } = action {
             return self.inner.map(id, action, MAP_TIMEOUT).await;
+        }
+        // The intercepting-proxy actions (#22) are answered host-side, not in the daemon, and only
+        // while an engagement scope is set (otherwise there is nothing to intercept).
+        if matches!(action, SandboxAction::Intercepted | SandboxAction::Replay { .. }) {
+            if !self.inner.has_scope.load(Ordering::Relaxed) {
+                return Err(SandboxError::Unsupported("no engagement scope: the intercepting proxy is off".into()));
+            }
+            return match action {
+                SandboxAction::Intercepted => {
+                    let exchanges = self.intercepted().await?;
+                    let content = serde_json::to_string(&exchanges).unwrap_or_else(|_| "[]".into());
+                    Ok(Observation::new(id, breacher_contracts::Outcome::Text { content }))
+                }
+                SandboxAction::Replay { request } => {
+                    let exchange = self.replay(request).await?;
+                    let content = serde_json::to_string(&exchange).unwrap_or_else(|_| "{}".into());
+                    Ok(Observation::new(id, breacher_contracts::Outcome::Text { content }))
+                }
+                _ => unreachable!("guarded by the matches! above"),
+            };
         }
         let (limit, foreground) = match &action {
             SandboxAction::Exec { timeout_ms, background: false, .. } => {
@@ -1409,7 +1457,46 @@ impl Sandbox for BwrapSandbox {
 
     fn set_scope(&self, scope: Option<breacher_contracts::Scope>) {
         // Host-side only: the proxy enforces it; the daemon is not involved.
+        self.inner.has_scope.store(scope.is_some(), Ordering::Relaxed);
         self.inner.proxy.set_scope(scope);
+    }
+
+    /// Opens a raw tube to an in-scope target (Stage 19, #22): a `127.0.0.1:<local_port>` inside the
+    /// sandbox that forwards to `target`. Scope-checked here (in-scope only) and again on every
+    /// connection by the host proxy. Tubes close on reset.
+    async fn open_tube(&self, target: TubeTarget) -> Result<TubeInfo, SandboxError> {
+        self.inner.proxy.tube_allowed(&target.host, target.port).map_err(SandboxError::Other)?;
+        self.inner.proxy.usable().map_err(SandboxError::Unavailable)?;
+        self.inner.proxy.serve().map_err(SandboxError::Unavailable)?;
+        if self.inner.proxy.policy() == NetworkPolicy::Off {
+            return Err(SandboxError::Other("the network is off in this session; ask the user to allow it".into()));
+        }
+        let tube = self.inner.tubes.fetch_add(1, Ordering::Relaxed) + 1;
+        let op = Op::TubeOpen { tube, host: target.host.clone(), port: target.port };
+        match self.inner.request(op, QUICK_TIMEOUT).await? {
+            Reply::Port { port } => Ok(TubeInfo { local_port: port, target }),
+            Reply::Error { message } => Err(SandboxError::Unavailable(message)),
+            other => Err(SandboxError::Unavailable(format!("unexpected answer: {other:?}"))),
+        }
+    }
+
+    /// The `127.0.0.1` SOCKS5 port inside the sandbox (Stage 19, #22), for tools driven through
+    /// proxychains. `None` without an engagement scope or with the network off; each `CONNECT`
+    /// is scope-checked by the host proxy.
+    fn socks_port(&self) -> Option<u16> {
+        if !self.inner.has_scope.load(Ordering::Relaxed) || self.inner.proxy.policy() == NetworkPolicy::Off {
+            return None;
+        }
+        let port = self.inner.socks_port.load(Ordering::Relaxed);
+        u16::try_from(port).ok().filter(|p| *p != 0)
+    }
+
+    async fn intercepted(&self) -> Result<Vec<HttpExchange>, SandboxError> {
+        Ok(self.inner.proxy.intercepted())
+    }
+
+    async fn replay(&self, request: ReplayRequest) -> Result<HttpExchange, SandboxError> {
+        self.inner.proxy.replay(request).await.map_err(SandboxError::Other)
     }
 
     fn subscribe(&self) -> BoxStream<'static, SandboxEvent> {
