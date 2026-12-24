@@ -143,6 +143,7 @@ fn controller_config(
     if !services.instructions.is_empty() {
         config.source_instructions = vec![(SourceId::new("skills"), services.instructions)];
     }
+    let profile = services.engagement.as_ref().map(|engagement| engagement.toolkit.clone());
     if let Some(engagement) = services.engagement {
         let brief = crate::engage_view::brief(&engagement);
         config.instructions.push_str(&config.scrubber.scrub(&brief).text);
@@ -150,11 +151,15 @@ fn controller_config(
     }
     // The offensive toolkit (#20), named so the agent runs them directly: the mounted bundle's
     // tools, plus the install-at-setup tools present on the host (not for a fake sandbox).
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut toolkit = workplace.sandbox.capabilities().toolkit;
     #[cfg(target_os = "linux")]
     if !workplace.is_fake() {
         toolkit.extend(crate::toolkit::setup_tools());
+    }
+    // With an engagement, keep only the tools its toolkit profile selects (#20).
+    if let Some(profile) = &profile {
+        let selected = breacher_sandbox::toolkit::resolve(profile);
+        toolkit.retain(|id| selected.contains(id));
     }
     if let Some(note) = toolkit_note(&toolkit) {
         config.instructions.push_str(&note);
