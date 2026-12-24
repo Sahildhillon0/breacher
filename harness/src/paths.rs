@@ -63,6 +63,15 @@ pub(crate) fn exports_dir() -> Option<PathBuf> {
     data_dir(Platform::current(), &|name| std::env::var_os(name)).map(|dir| dir.join("breacher").join("exports"))
 }
 
+/// The marker that the tools wizard has been shown once (`/tools`, Stage 20):
+/// `<data dir>/breacher/tools-wizard-seen`. Its presence stops the first-run auto-open. The wizard
+/// auto-opens on Linux only, so this is unused elsewhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn tools_wizard_marker() -> Option<PathBuf> {
+    data_dir(Platform::current(), &|name| std::env::var_os(name))
+        .map(|dir| dir.join("breacher").join("tools-wizard-seen"))
+}
+
 /// The background service's socket (Stage 13, D-151): `<data dir>/breacher/serve.sock`.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn serve_socket() -> Option<PathBuf> {

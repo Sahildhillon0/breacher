@@ -138,6 +138,33 @@ pub(crate) fn setup_tools() -> Vec<breacher_contracts::ToolId> {
     marker.tools.into_iter().filter(|id| on_path(binary_for(id))).map(breacher_contracts::ToolId::new).collect()
 }
 
+/// Whether an install-at-setup tool (#20) is available right now: its command is on a standard
+/// system path, or the setup marker records it. Used by the tools wizard (`/tools`, Stage 20).
+pub(crate) fn os_tool_present(id: &str) -> bool {
+    on_path(binary_for(id)) || recorded(id)
+}
+
+/// Whether the setup marker lists `id` among the tools it installed.
+fn recorded(id: &str) -> bool {
+    std::fs::read_to_string(SETUP_MARKER)
+        .ok()
+        .and_then(|text| serde_json::from_str::<SetupMarker>(&text).ok())
+        .is_some_and(|marker| marker.tools.iter().any(|tool| tool == id))
+}
+
+/// Whether an unpacked toolkit bundle (a directory with a `manifest.json`) is available: one named
+/// by `BREACHER_TOOLKIT_DIR`, or any under `<data>/toolkit`. Used by the tools wizard (`/tools`).
+pub(crate) fn bundle_present(data: &Path) -> bool {
+    if let Some(dir) = std::env::var_os("BREACHER_TOOLKIT_DIR") {
+        if PathBuf::from(dir).join("manifest.json").is_file() {
+            return true;
+        }
+    }
+    std::fs::read_dir(data.join("toolkit"))
+        .map(|entries| entries.flatten().any(|entry| entry.path().join("manifest.json").is_file()))
+        .unwrap_or(false)
+}
+
 /// The command a tool id provides, when it isn't the id itself.
 fn binary_for(id: &str) -> &str {
     match id {

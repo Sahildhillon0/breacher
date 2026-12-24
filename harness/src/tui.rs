@@ -1678,7 +1678,9 @@ enum Display {
 }
 
 enum Input {
-    Local(crate::paste::Keys),
+    /// The terminal's key reader. It is momentarily `None` only while the host installer runs
+    /// (`Effect::RunHostInstall`), so stdin is the installer's alone; a fresh one is made after.
+    Local(Option<crate::paste::Keys>),
     Service(mpsc::UnboundedReceiver<TermEvent>),
 }
 
@@ -1692,7 +1694,7 @@ impl Frontend {
         });
         Self {
             display: Display::Local(take_terminal()),
-            input: Input::Local(crate::paste::Keys::new()),
+            input: Input::Local(Some(crate::paste::Keys::new())),
             stop,
             stopped: None,
             service: None,
@@ -1737,6 +1739,11 @@ impl Frontend {
         self.service.is_some()
     }
 
+    /// Whether this is the local interactive terminal, not the background service.
+    fn is_local(&self) -> bool {
+        matches!(self.display, Display::Local(_))
+    }
+
     /// Leaves the attached client, keeping the service and its sessions. Whether there was one.
     fn detach(&self) -> bool {
         match &self.service {
@@ -1753,7 +1760,9 @@ impl Frontend {
         let Self { input, stop, stopped, .. } = self;
         let event = async {
             match input {
-                Input::Local(keys) => keys.next().await,
+                Input::Local(Some(keys)) => keys.next().await,
+                // Only `None` while the host installer runs, which never awaits input: wait forever.
+                Input::Local(None) => std::future::pending::<Option<io::Result<TermEvent>>>().await,
                 // Its sender is held by the service itself: this waits, and never ends.
                 Input::Service(events) => events.recv().await.map(Ok),
             }
@@ -1777,7 +1786,7 @@ impl Frontend {
     /// Whether more input is here already.
     fn input_waiting(&self) -> bool {
         match &self.input {
-            Input::Local(keys) => keys.waiting(),
+            Input::Local(keys) => keys.as_ref().is_some_and(crate::paste::Keys::waiting),
             Input::Service(events) => !events.is_empty(),
         }
     }
@@ -1787,6 +1796,68 @@ impl Frontend {
             give_back_terminal();
         }
     }
+
+    /// Suspends the local TUI to run the host offensive-tools installer with a real terminal (sudo
+    /// needs a TTY), then takes the terminal back. `Ok(true)` when the installer finished cleanly,
+    /// `Ok(false)` when it exited with an error, `Err` when it couldn't run or there is no host
+    /// terminal (the background service). The terminal is taken back on every path, so Breacher is
+    /// never left in raw mode or the alternate screen whatever the installer did.
+    fn run_host_install(&mut self, script: &std::path::Path, ghidra: bool) -> Result<bool, String> {
+        if !self.is_local() {
+            return Err("The installer needs this computer's terminal, so it can't run from an attached client. \
+                        Run `sudo bash packaging/toolkit/setup.sh` in a terminal instead."
+                .into());
+        }
+        // Hand stdin to the installer: stop the background key reader while it runs.
+        if let Input::Local(keys) = &mut self.input {
+            *keys = None;
+        }
+        // Leave raw mode and the alternate screen so sudo and the script own a normal terminal.
+        give_back_terminal();
+        let outcome = install_on_host(script, ghidra);
+        let _ = wait_for_enter(&outcome);
+        // Whatever happened, take the terminal back and start reading keys again.
+        self.display = Display::Local(take_terminal());
+        if let Input::Local(keys) = &mut self.input {
+            *keys = Some(crate::paste::Keys::new());
+        }
+        outcome
+    }
+}
+
+/// Runs the host toolkit installer (`sudo bash <script> [--ghidra]`) with inherited stdio, so its
+/// output and any sudo password prompt reach the user's terminal. Whether it finished cleanly.
+fn install_on_host(script: &std::path::Path, ghidra: bool) -> Result<bool, String> {
+    use io::Write as _;
+    let mut out = io::stdout();
+    let _ = writeln!(out, "\nbreacher: installing the offensive OS tools. sudo may ask for your password.\n");
+    let _ = out.flush();
+    let mut command = std::process::Command::new("sudo");
+    command.arg("bash").arg(script);
+    if ghidra {
+        command.arg("--ghidra");
+    }
+    match command.status() {
+        Ok(status) => Ok(status.success()),
+        Err(err) => Err(format!("couldn't start the installer (is sudo installed?): {err}")),
+    }
+}
+
+/// Shows how the install went and waits for Enter on the normal screen, so the user reads it before
+/// the TUI returns. Errors reading the line are ignored: the TUI is taken back regardless.
+fn wait_for_enter(outcome: &Result<bool, String>) -> io::Result<()> {
+    use io::Write as _;
+    let mut out = io::stdout();
+    match outcome {
+        Ok(true) => writeln!(out, "\nbreacher: the toolkit tools are installed.")?,
+        Ok(false) => writeln!(out, "\nbreacher: the installer exited with an error (see the output above).")?,
+        Err(why) => writeln!(out, "\nbreacher: {why}")?,
+    }
+    write!(out, "Press Enter to return to Breacher… ")?;
+    out.flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(())
 }
 
 fn draw_on<B: ratatui::backend::Backend>(
@@ -1796,6 +1867,30 @@ fn draw_on<B: ratatui::backend::Backend>(
     active: usize,
 ) -> io::Result<()> {
     terminal.draw(|frame| ui::draw_with_tabs(frame, app, titles, active)).map(|_| ())
+}
+
+/// On the first run in this data directory, opens the tools wizard once if any OS tools are missing,
+/// and records that it has been shown so it never opens by itself again. All I/O is guarded: a
+/// missing data directory or an unwritable marker only means the wizard isn't auto-shown.
+#[cfg(target_os = "linux")]
+fn first_run_tools(app: &mut App) {
+    let Some(marker) = crate::paths::tools_wizard_marker() else {
+        return;
+    };
+    if marker.exists() {
+        return;
+    }
+    // Record it first, so a failure to detect or draw never nags on every start.
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, b"1\n");
+    app.tools.refresh();
+    if app.tools.missing_os() > 0 {
+        app.tools.open = true;
+        app.tools.scroll = 0;
+        app.tools.note = Some("First run: some offensive tools are missing. Press i to install them.".into());
+    }
 }
 
 /// Runs the engine until it quits (or, in the service, until it is stopped).
@@ -1927,6 +2022,14 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
             }
             Err(err) => tabs.active_mut().app.note(err),
         }
+    }
+
+    // The offensive-tools wizard is shown once on the first run here (Linux only; it is where the
+    // toolkit installs), so missing tools are seen before they are first needed. Only on the local
+    // terminal: the background service has no one to answer it and renders to clients.
+    #[cfg(target_os = "linux")]
+    if frontend.is_local() {
+        first_run_tools(&mut tabs.active_mut().app);
     }
 
     let mut notifier = frontend.notifier();
@@ -2853,6 +2956,28 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                 Effect::RemoveWorktree(worktree) => {
                     worktree_action(worktree, true, worktrees.clone(), ui_tx.clone());
                 }
+                Effect::RunHostInstall { ghidra } => match crate::tools_view::setup_script() {
+                    Some(script) => {
+                        // Suspends the TUI, runs setup.sh with sudo on the host, then returns.
+                        let outcome = frontend.run_host_install(&script, ghidra);
+                        tab.app.tools.note = Some(match &outcome {
+                            Ok(true) => "Installed. The tools below are re-checked.".to_string(),
+                            Ok(false) => "The installer exited with an error (see your terminal). The tools below are \
+                                 re-checked."
+                                .to_string(),
+                            Err(why) => why.clone(),
+                        });
+                        // Re-detect so the checklist reflects what is now installed.
+                        tab.app.tools.refresh();
+                    }
+                    None => {
+                        tab.app.tools.note = Some(
+                            "Couldn't find packaging/toolkit/setup.sh. Run Breacher from the Breacher repository, \
+                             or run it yourself: sudo bash packaging/toolkit/setup.sh."
+                                .into(),
+                        );
+                    }
+                },
             }
         }
         if quit {

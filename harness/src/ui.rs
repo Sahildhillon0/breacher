@@ -145,6 +145,7 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
     draw_network(frame, app, theme, body);
     draw_scope(frame, app, theme, body);
     draw_targets(frame, app, theme, body);
+    draw_tools(frame, app, theme, body);
     draw_policy(frame, app, theme, body);
     draw_knowledge(frame, app, theme, body);
     draw_mcp(frame, app, theme, body);
@@ -216,6 +217,9 @@ fn status_line(app: &App, theme: Theme) -> Line<'static> {
     }
     if let Some(text) = crate::targets_view::status(&app.targets) {
         part(&mut spans, text, theme.ok());
+    }
+    if let Some(text) = crate::tools_view::status(&app.tools) {
+        part(&mut spans, text, theme.pending());
     }
     if let Some((text, tone)) = app.policy.status() {
         part(&mut spans, text, tone_style(tone, theme));
@@ -2451,6 +2455,76 @@ fn draw_targets(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
         seen: None,
     };
     app.targets.scroll = draw_panel(frame, over, theme, panel);
+}
+
+/// The tools wizard (`/tools`, Stage 20), over the panes: the offensive tools installed vs missing,
+/// grouped, with a key to install the missing OS tools on the host. Tool ids and labels are the
+/// project's own, but every string still goes through `safe::line`.
+fn draw_tools(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
+    if !app.tools.open {
+        return;
+    }
+    let width = 110;
+    let inner = usize::from(width.min(over.width).saturating_sub(2)).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    if !app.tools.detected {
+        lines.push(Line::styled("Detecting…", theme.dim()));
+    }
+    for (group, tools) in &app.tools.groups {
+        let (title, blurb) = crate::tools_view::group_text(*group);
+        lines.push(Line::styled(title.to_string(), theme.dim().add_modifier(Modifier::BOLD)));
+        for tool in tools {
+            let (mark, mark_style, text_style) =
+                if tool.present { ("[x]", theme.ok(), Style::new()) } else { ("[ ]", theme.dim(), theme.dim()) };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {mark} "), mark_style),
+                Span::styled(safe::line(&tool.label), text_style),
+            ]));
+        }
+        if let Some(blurb) = blurb {
+            for row in wrap(&safe::line(blurb), inner.saturating_sub(2)) {
+                lines.push(Line::styled(format!("  {row}"), theme.dim()));
+            }
+        }
+        lines.push(Line::default());
+    }
+    if let Some(note) = &app.tools.note {
+        lines.extend(wrap(&safe::line(note), inner).into_iter().map(|row| Line::styled(row, theme.pending())));
+        lines.push(Line::default());
+    }
+    // The footer keys depend on what can be done here: install only on a Linux host with something
+    // missing, a plain note elsewhere.
+    let mut foot: Vec<Line> = Vec::new();
+    if app.tools.can_install() {
+        foot.push(Line::styled(
+            "i install missing OS tools (sudo) · g also install Ghidra · r re-check · esc close",
+            theme.accent(),
+        ));
+    } else {
+        if !cfg!(target_os = "linux") {
+            foot.extend(
+                wrap(
+                    "The offensive toolkit installs on Linux only. Run Breacher's sandbox on Linux, or install \
+                     these yourself.",
+                    inner,
+                )
+                .into_iter()
+                .map(|row| Line::styled(row, theme.pending())),
+            );
+        }
+        foot.push(Line::styled("r re-check · esc close", theme.dim()));
+    }
+    let panel = Panel {
+        title: " Tools ",
+        border: theme.accent(),
+        width,
+        height: Height::Middle,
+        body: lines,
+        foot,
+        scroll: Some(app.tools.scroll),
+        seen: None,
+    };
+    app.tools.scroll = draw_panel(frame, over, theme, panel);
 }
 
 /// The policy view (`ctrl+p`, #5), over the panes: the rules in force and where each came
