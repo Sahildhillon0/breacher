@@ -9,13 +9,15 @@
 # tools named it builds DEFAULT_TOOLS. Each download is checked against a pinned SHA-256, so a build
 # is the same every time; a new or changed download fails and prints the hash to pin.
 #
-# The full bundle is: ffuf, sqlmap, pwntools (+ python), gdb (+ pwndbg), radare2, binwalk, john.
-# Ghidra ships as its own bundle (it needs Java); nmap is installed at setup, not bundled, because
-# its licence restricts redistribution. Only the tools with a build_<id> function below are ready;
-# the rest are added here as their steps land, and DEFAULT_TOOLS grows with them.
+# The bundle holds tools that are a single pinned artifact (a release binary or a pinned source
+# checkout), which is what makes it reproducible, checksum-verified and offline: ffuf, sqlmap,
+# nuclei, httpx, gobuster, feroxbuster. Tools that need a build or pip, or whose licence restricts
+# redistribution, are installed at setup instead (see the harness): pwntools, binwalk, gdb (+pwndbg),
+# radare2, john, nmap, and Ghidra (which also needs a JDK). Only the tools with a build_<id> function
+# below are ready; more release-binary tools are added here the same way.
 set -euo pipefail
 
-DEFAULT_TOOLS="ffuf sqlmap"
+DEFAULT_TOOLS="ffuf sqlmap nuclei httpx gobuster feroxbuster"
 TARGET="x86_64-unknown-linux-gnu"
 # Where the bundle is mounted in the sandbox; wrappers that call an interpreter use it.
 INSIDE="/opt/breacher-toolkit"
@@ -71,6 +73,48 @@ build_sqlmap() {
 exec python3 "$INSIDE/tools/sqlmap/sqlmap.py" "\$@"
 WRAP
   chmod 0755 "$bundle/bin/sqlmap"
+}
+
+# unpack a .zip with python3's zipfile (python3 is required above); modes are set on install.
+unzip_to() { python3 -m zipfile -e "$1" "$2"; }
+
+build_nuclei() {
+  local v="3.11.1"
+  fetch "https://github.com/projectdiscovery/nuclei/releases/download/v$v/nuclei_${v}_linux_amd64.zip" \
+    "ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6" "$work/nuclei.zip"
+  unzip_to "$work/nuclei.zip" "$work/nuclei.d"
+  install -m 0755 "$work/nuclei.d/nuclei" "$bundle/bin/nuclei"
+  cp "$work/nuclei.d/LICENSE.md" "$bundle/licenses/nuclei.LICENSE"
+  # nuclei fetches its templates on first run; in the sandbox that needs the network proxy.
+}
+
+build_httpx() {
+  local v="1.13.1"
+  fetch "https://github.com/projectdiscovery/httpx/releases/download/v$v/httpx_${v}_linux_amd64.zip" \
+    "04c90929d8b20afec1ba859036beb86277cefa91e48adeff770137c9b37a9866" "$work/httpx.zip"
+  unzip_to "$work/httpx.zip" "$work/httpx.d"
+  install -m 0755 "$work/httpx.d/httpx" "$bundle/bin/httpx"
+  cp "$work/httpx.d/LICENSE.md" "$bundle/licenses/httpx.LICENSE"
+}
+
+build_gobuster() {
+  local v="3.8.2"
+  fetch "https://github.com/OJ/gobuster/releases/download/v$v/gobuster_Linux_x86_64.tar.gz" \
+    "c8a8c6a966eeb011d682a0ef2305a3e3a86b8b3fabe744350c00a766cc0f8021" "$work/gobuster.tgz"
+  tar -xzf "$work/gobuster.tgz" -C "$work" gobuster LICENSE
+  install -m 0755 "$work/gobuster" "$bundle/bin/gobuster"
+  cp "$work/LICENSE" "$bundle/licenses/gobuster.LICENSE"
+}
+
+build_feroxbuster() {
+  local v="2.14.0"
+  fetch "https://github.com/epi052/feroxbuster/releases/download/v$v/x86_64-linux-feroxbuster.tar.gz" \
+    "3ab2cefdb03af090bcf11c4b82bd85a7e8a2b4439237ac06993568eade28ee96" "$work/ferox.tgz"
+  tar -xzf "$work/ferox.tgz" -C "$work" feroxbuster
+  install -m 0755 "$work/feroxbuster" "$bundle/bin/feroxbuster"
+  # The tarball carries no licence; take feroxbuster's MIT LICENSE from the tag.
+  fetch "https://raw.githubusercontent.com/epi052/feroxbuster/v$v/LICENSE" \
+    "fa189713b5ba5b96fd8d6b3905aba1ca7fb925f85a14f7843579e7a28dba93ea" "$bundle/licenses/feroxbuster.LICENSE"
 }
 
 ids=()
