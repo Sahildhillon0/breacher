@@ -729,6 +729,9 @@ impl Sandbox for MemSandbox {
             | SandboxAction::References { .. }
             | SandboxAction::Hover { .. } => return self.lsp(id, &action),
             SandboxAction::RepoMap { budget, exclude } => return self.map(id, *budget, exclude),
+            SandboxAction::Intercepted | SandboxAction::Replay { .. } => {
+                return Err(SandboxError::Unsupported("intercept".into()));
+            }
             SandboxAction::ReadFile { path }
             | SandboxAction::WriteFile { path, .. }
             | SandboxAction::Patch { path, .. }
@@ -742,6 +745,9 @@ impl Sandbox for MemSandbox {
         let outcome = match action {
             SandboxAction::JobStatus { .. } | SandboxAction::JobOutput { .. } | SandboxAction::JobStop { .. } => {
                 return Err(SandboxError::Unsupported("job".into()));
+            }
+            SandboxAction::Intercepted | SandboxAction::Replay { .. } => {
+                return Err(SandboxError::Unsupported("intercept".into()));
             }
             SandboxAction::ReadFile { .. } => match files.get(&path) {
                 Some(c) => Outcome::File { content: c.clone(), hash: sha256(c.as_bytes()) },

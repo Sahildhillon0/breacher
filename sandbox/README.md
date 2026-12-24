@@ -68,7 +68,7 @@ The job table and the words the agent reads live in `src/job.rs`, shared by the 
 
 `bwrap::BwrapSandbox` (Linux, Stage 4) starts `breacher-sandboxd`
 inside bubblewrap and talks to it over length-prefixed JSON frames on stdio (`src/protocol.rs`,
-protocol VERSION 9: requests carry ids and may overlap, the daemon pushes `Event` frames
+protocol VERSION 10: requests carry ids and may overlap, the daemon pushes `Event` frames
 between replies (D-062), and the user's terminal has its own requests and frames). The daemon applies Landlock (filesystem) and a seccomp deny-list to
 itself at start-up, and does reads, writes and listings itself with `openat2(RESOLVE_BENEATH)`
 beneath `/workspace`. Each command, foreground or background, runs under its own supervisor

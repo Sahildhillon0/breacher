@@ -60,6 +60,15 @@ fn sample(kind: SandboxActionKind) -> SandboxAction {
             SandboxAction::Hover { path: "conformance/hello.txt".into(), position: Position { line: 1, column: 1 } }
         }
         SandboxActionKind::RepoMap => SandboxAction::RepoMap { budget: 1000, exclude: vec![] },
+        SandboxActionKind::Intercepted => SandboxAction::Intercepted,
+        SandboxActionKind::Replay => SandboxAction::Replay {
+            request: crate::ReplayRequest {
+                method: "GET".into(),
+                url: "http://example.com/".into(),
+                headers: vec![],
+                body: vec![],
+            },
+        },
     }
 }
 

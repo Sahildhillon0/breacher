@@ -21,6 +21,7 @@
 //! socket directly could claim another job: attribution is for the log, never for the policy.
 
 mod http;
+mod intercept;
 mod rules;
 mod tls;
 
@@ -36,8 +37,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio::sync::{Notify, Semaphore, broadcast};
 
-use breacher_contracts::{JobId, NetRequest, NetResult, NetworkPolicy, SandboxEvent, Scope, ScopeDecision, Timestamp};
+use breacher_contracts::{
+    HttpExchange, JobId, NetRequest, NetResult, NetworkPolicy, ReplayRequest, SandboxEvent, Scope, ScopeDecision,
+    Timestamp,
+};
 
+use self::intercept::{Intercept, Prepend};
 use self::rules::Host;
 use self::tls::Hello;
 
@@ -100,6 +105,9 @@ struct Shared {
     scope: RwLock<Option<Scope>>,
     /// Per-target token buckets for the scope's `rate_limit` (requests/sec per host).
     throttle: Mutex<HashMap<String, TokenBucket>>,
+    /// The intercepting web proxy (Stage 19, #22): the CA, leaf cache and capture store. `None` if
+    /// the CA couldn't be generated, where in-scope TLS tunnels end-to-end without capture.
+    intercept: Option<Arc<Intercept>>,
     /// Names resolved without asking the system resolver (tests).
     hosts: HashMap<String, Vec<IpAddr>>,
     events: broadcast::Sender<SandboxEvent>,
@@ -135,10 +143,18 @@ impl Proxy {
             Ok((dir, listener)) => (Ok(dir), Some(listener)),
             Err(why) => (Err(why), None),
         };
+        let intercept = match Intercept::new() {
+            Ok(intercept) => Some(Arc::new(intercept)),
+            Err(why) => {
+                tracing::warn!(target: "breacher_sandbox", "the intercepting proxy is off: {why}");
+                None
+            }
+        };
         let shared = Arc::new(Shared {
             policy: RwLock::new(NetworkPolicy::Off),
             scope: RwLock::new(None),
             throttle: Mutex::new(HashMap::new()),
+            intercept,
             hosts,
             events,
             foreground: Mutex::default(),
@@ -209,6 +225,29 @@ impl Proxy {
         if let Ok(mut buckets) = self.shared.throttle.lock() {
             buckets.clear();
         }
+    }
+
+    /// The CA certificate (PEM) to inject into the sandbox trust store so in-sandbox clients trust
+    /// the intercepted TLS (Stage 19, #22); `None` when interception is off. The CA private key
+    /// stays on the host and is never returned or written where the sandbox can read it.
+    pub(crate) fn ca_pem(&self) -> Option<String> {
+        self.shared.intercept.as_ref().map(|i| i.ca_pem().to_string())
+    }
+
+    /// The web exchanges the intercepting proxy has captured (Stage 19, #22), newest last.
+    pub(crate) fn intercepted(&self) -> Vec<HttpExchange> {
+        self.shared.intercept.as_ref().map(|i| i.captured()).unwrap_or_default()
+    }
+
+    /// Whether a raw tube to `host:port` is allowed: only an in-scope target (Stage 19, #22).
+    pub(crate) fn tube_allowed(&self, host: &str, port: u16) -> Result<(), String> {
+        self.shared.tube_allowed(host, port)
+    }
+
+    /// Re-sends a (possibly mutated) request through the intercepting proxy, scope-checked first
+    /// (Stage 19, #22).
+    pub(crate) async fn replay(&self, request: ReplayRequest) -> Result<HttpExchange, String> {
+        self.shared.replay(request).await
     }
 
     /// Starts collecting the foreground command's requests.
@@ -303,27 +342,65 @@ impl Shared {
     }
 
     async fn handle(self: Arc<Self>, mut client: UnixStream) {
-        let Ok(Ok(Some((who, buf)))) = tokio::time::timeout(HEAD_TIMEOUT, read_preamble(&mut client)).await else {
+        let Ok(Ok(Some((preamble, buf)))) = tokio::time::timeout(HEAD_TIMEOUT, read_preamble(&mut client)).await else {
             return;
         };
-        let owner = match who.as_deref() {
-            Some("fg") => {
-                // Counted from here so a finished foreground command waits for this line.
-                let mut foreground = self.foreground();
-                foreground.open += 1;
-                Owner::Foreground(foreground.command)
+        match preamble {
+            Preamble::Http(who) => {
+                let owner = match who.as_deref() {
+                    Some("fg") => {
+                        // Counted from here so a finished foreground command waits for this line.
+                        let mut foreground = self.foreground();
+                        foreground.open += 1;
+                        Owner::Foreground(foreground.command)
+                    }
+                    Some(job) => Owner::Job(JobId::new(job)),
+                    None => Owner::Unknown,
+                };
+                self.serve_request(owner.clone(), client, buf).await;
+                if let Owner::Foreground(command) = owner {
+                    let mut foreground = self.foreground();
+                    if foreground.command == command {
+                        foreground.open -= 1;
+                        self.settled.notify_waiters();
+                    }
+                }
             }
-            Some(job) => Owner::Job(JobId::new(job)),
-            None => Owner::Unknown,
-        };
-        self.serve_request(owner.clone(), client, buf).await;
-        if let Owner::Foreground(command) = owner {
-            let mut foreground = self.foreground();
-            if foreground.command == command {
-                foreground.open -= 1;
-                self.settled.notify_waiters();
+            // A raw tube (Stage 19, #22): not tied to a foreground command's settle, since it may
+            // stay open interactively past the command that opened it.
+            Preamble::Tube { who, host, port } => {
+                let owner = match who.as_deref() {
+                    Some("fg") => Owner::Foreground(self.foreground().command),
+                    Some(job) => Owner::Job(JobId::new(job)),
+                    None => Owner::Unknown,
+                };
+                self.tube(owner, host, port, client, buf).await;
             }
         }
+    }
+
+    /// A raw tube to an in-scope target: scope-check, resolve, connect, then splice raw bytes both
+    /// ways (TLS, if any, stays end-to-end). Logged as a [`NetRequest`].
+    async fn tube(&self, owner: Owner, host: String, port: u16, mut client: UnixStream, early: Vec<u8>) {
+        let policy = self.policy.read().map(|p| p.clone()).unwrap_or_default();
+        if policy == NetworkPolicy::Off {
+            return;
+        }
+        let time = Timestamp(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
+        let mut req = Request { owner, started: Instant::now(), time, host, port, method: None, url: None };
+        let (_host, mut upstream, _in_scope) = match self.open(&policy, &mut req, None).await {
+            Ok(opened) => opened,
+            Err((_status, why)) => return self.log(req, 0, 0, NetResult::Blocked { reason: why }),
+        };
+        let mut up = 0u64;
+        if !early.is_empty() {
+            if upstream.write_all(&early).await.is_err() {
+                return self.log(req, 0, 0, NetResult::Allowed);
+            }
+            up = early.len() as u64;
+        }
+        let (sent, down) = splice(&mut client, &mut upstream).await;
+        self.log(req, up + sent, down, NetResult::Allowed);
     }
 
     async fn serve_request(&self, owner: Owner, mut client: UnixStream, mut buf: Vec<u8>) {
@@ -346,6 +423,7 @@ impl Shared {
             let req = Request { owner, started: Instant::now(), time, host, port, method: None, url: None };
             self.tunnel(&policy, req, client, body).await;
         } else if let Some((host, port, path)) = http::absolute(&head.target) {
+            let in_scope = self.decision(&host, port, Some(&path)) == Some(ScopeDecision::InScope);
             let req = Request {
                 owner,
                 started: Instant::now(),
@@ -355,7 +433,14 @@ impl Shared {
                 method: Some(head.method.clone()),
                 url: Some(head.target.clone()),
             };
-            self.forward(&policy, req, client, &head, &path, body).await;
+            // In-scope plain HTTP is intercepted and captured (Stage 19, #22); everything else is
+            // forwarded as one request as before.
+            if in_scope && self.intercept.is_some() {
+                let raw = [buf.as_slice(), body.as_slice()].concat();
+                self.forward_intercept(&policy, req, client, &path, raw).await;
+            } else {
+                self.forward(&policy, req, client, &head, &path, body).await;
+            }
         } else {
             refuse(&mut client, 400, "this proxy takes CONNECT host:port, or an absolute http:// URL").await;
         }
@@ -365,7 +450,7 @@ impl Shared {
     async fn tunnel(&self, policy: &NetworkPolicy, mut req: Request, mut client: UnixStream, early: Vec<u8>) {
         // CONNECT carries no visible path, so the scope sees `None` (a `path_prefix` rule only
         // governs plain HTTP).
-        let (host, mut upstream) = match self.open(policy, &mut req, None).await {
+        let (host, mut upstream, in_scope) = match self.open(policy, &mut req, None).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -401,6 +486,25 @@ impl Shared {
             // The 200 is already out: just close.
             return self.log(req, 0, 0, NetResult::Blocked { reason: why });
         }
+        // An in-scope TLS target is intercepted and captured (Stage 19, #22); everything else
+        // tunnels end-to-end, so no certificate of ours is ever presented for a host out of scope.
+        if in_scope {
+            if let Some(intercept) = self.intercept.clone() {
+                let hostname = req.host.clone();
+                let port = req.port;
+                return match intercept.tls(client, upstream, &hostname, port, hello).await {
+                    Ok(served) => {
+                        req.method = Some(served.method);
+                        req.url = Some(served.url);
+                        self.log(req, served.bytes_up, served.bytes_down, NetResult::Allowed)
+                    }
+                    Err(why) => {
+                        tracing::debug!(target: "breacher_sandbox", host = %hostname, "interception failed: {why}");
+                        self.log(req, 0, 0, NetResult::Allowed)
+                    }
+                };
+            }
+        }
         if upstream.write_all(&hello).await.is_err() {
             return self.log(req, 0, 0, NetResult::Allowed);
         }
@@ -428,7 +532,7 @@ impl Shared {
                 return self.log(req, 0, 0, NetResult::Blocked { reason: why });
             }
         };
-        let (host, upstream) = match self.open(policy, &mut req, Some(path)).await {
+        let (host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path)).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -462,6 +566,39 @@ impl Shared {
         self.log(req, up, down.into_inner(), NetResult::Allowed);
     }
 
+    /// In-scope plain HTTP, intercepted and captured (Stage 19, #22). `raw` is the request bytes the
+    /// proxy has already read; they are replayed to the intercept engine, which reads the rest of the
+    /// request, forwards it, reads the response, captures the exchange and relays it back.
+    async fn forward_intercept(
+        &self,
+        policy: &NetworkPolicy,
+        mut req: Request,
+        mut client: UnixStream,
+        path: &str,
+        raw: Vec<u8>,
+    ) {
+        let Some(intercept) = self.intercept.clone() else {
+            return self.log(req, 0, 0, NetResult::Allowed);
+        };
+        let (_host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path)).await {
+            Ok(opened) => opened,
+            Err((status, why)) => return self.block(&mut client, req, status, why).await,
+        };
+        let hostname = req.host.clone();
+        let port = req.port;
+        match intercept.plain(Prepend::new(raw, client), upstream, &hostname, port, path).await {
+            Ok(served) => {
+                req.method = Some(served.method);
+                req.url = Some(served.url);
+                self.log(req, served.bytes_up, served.bytes_down, NetResult::Allowed);
+            }
+            Err(why) => {
+                tracing::debug!(target: "breacher_sandbox", host = %hostname, "interception failed: {why}");
+                self.log(req, 0, 0, NetResult::Allowed);
+            }
+        }
+    }
+
     /// Checks the scope and the policy, resolves, and connects to the first public address that
     /// answers. The error is an HTTP status and a reason; 403 means blocked.
     ///
@@ -477,11 +614,12 @@ impl Shared {
         policy: &NetworkPolicy,
         req: &mut Request,
         path: Option<&str>,
-    ) -> Result<(Host, TcpStream), (u16, String)> {
+    ) -> Result<(Host, TcpStream, bool), (u16, String)> {
         let host = Host::parse(&req.host).ok_or((400, format!("`{}` isn't a host", req.host)))?;
         req.host = host.shown();
         let scope = self.scope.read().ok().and_then(|s| s.clone());
         let decision = scope.as_ref().map(|s| s.decide(&req.host, req.port, path));
+        let in_scope = decision == Some(ScopeDecision::InScope);
         match decision {
             Some(ScopeDecision::OutOfScope) => {
                 tracing::info!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: out of scope, denied");
@@ -513,12 +651,87 @@ impl Shared {
         for addr in public {
             let dial = self.dial_address(addr);
             match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(dial)).await {
-                Ok(Ok(stream)) => return Ok((host, stream)),
+                Ok(Ok(stream)) => return Ok((host, stream, in_scope)),
                 Ok(Err(err)) => last = err.to_string(),
                 Err(_) => last = "timed out".into(),
             }
         }
         Err((502, format!("couldn't connect to {}: {last}", req.host)))
+    }
+
+    /// The scope decision for `host:port` (and `path`), or `None` when no scope is set.
+    fn decision(&self, host: &str, port: u16, path: Option<&str>) -> Option<ScopeDecision> {
+        let scope = self.scope.read().ok().and_then(|s| s.clone())?;
+        Some(scope.decide(host, port, path))
+    }
+
+    /// Whether a raw tube to `host:port` is allowed: only an in-scope target (Stage 19, #22).
+    /// Out-of-scope, unlisted and no-scope all refuse, with the reason.
+    fn tube_allowed(&self, host: &str, port: u16) -> Result<(), String> {
+        let shown = Host::parse(host).ok_or_else(|| format!("`{host}` isn't a host"))?.shown();
+        match self.decision(&shown, port, None) {
+            Some(ScopeDecision::InScope) => Ok(()),
+            Some(ScopeDecision::OutOfScope) => Err(format!("{shown} is out of scope for this engagement")),
+            Some(ScopeDecision::Unlisted) => {
+                Err(format!("{shown} is not in the engagement scope; a tube needs an in-scope target"))
+            }
+            None => Err("no engagement scope is set; a tube needs an in-scope target".into()),
+        }
+    }
+
+    /// Re-sends a (possibly mutated) request through the intercepting proxy (Stage 19, #22). The URL
+    /// host is scope-checked (in-scope only) and throttled like any target connection; the exchange
+    /// is captured and returned.
+    async fn replay(&self, request: ReplayRequest) -> Result<HttpExchange, String> {
+        let Some(intercept) = self.intercept.as_ref() else { return Err("the intercepting proxy is off".into()) };
+        if self.policy.read().map(|p| p.clone()).unwrap_or_default() == NetworkPolicy::Off {
+            return Err("the network is off in this session".into());
+        }
+        let (tls, host, port, path) = split_url(&request.url)?;
+        let shown = Host::parse(&host).ok_or_else(|| format!("`{host}` isn't a host"))?.shown();
+        let scope = self.scope.read().ok().and_then(|s| s.clone());
+        match scope.as_ref().map(|s| s.decide(&shown, port, Some(&path))) {
+            Some(ScopeDecision::InScope) => {}
+            Some(ScopeDecision::OutOfScope) => return Err(format!("{shown} is out of scope for this engagement")),
+            _ => return Err(format!("{shown} is not in the engagement scope")),
+        }
+        if let Some(rate) = scope.as_ref().and_then(|s| s.rate_limit) {
+            self.throttle(&shown, rate).await;
+        }
+        let parsed = Host::parse(&shown).ok_or_else(|| format!("`{shown}` isn't a host"))?;
+        let addrs = self.resolve(&parsed, port).await?;
+        let addr = addrs
+            .into_iter()
+            .find(|a| rules::is_public(a.ip()))
+            .ok_or_else(|| format!("{shown} resolves to a local or private address"))?;
+        let started = Instant::now();
+        let time = Timestamp(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
+        let exchange = intercept
+            .replay(intercept::Outbound {
+                method: &request.method,
+                host: &shown,
+                port,
+                path: &path,
+                tls,
+                headers: &request.headers,
+                body: &request.body,
+                addr,
+            })
+            .await?;
+        let entry = NetRequest {
+            time,
+            job: None,
+            host: shown,
+            port,
+            method: Some(request.method),
+            url: Some(request.url),
+            bytes_up: request.body.len() as u64,
+            bytes_down: exchange.response_body.len() as u64,
+            duration_ms: started.elapsed().as_millis() as u64,
+            result: NetResult::Allowed,
+        };
+        let _ = self.events.send(SandboxEvent::NetRequest(entry));
+        Ok(exchange)
     }
 
     /// Delays an in-scope request so each target host stays within `rate` requests per second,
@@ -600,9 +813,18 @@ impl Shared {
     }
 }
 
-/// The daemon's first line, `job <who>`: `fg` for the foreground command, `-` when it couldn't
-/// tell, else a job id. Returns who, if it could tell, and whatever followed the line.
-async fn read_preamble(stream: &mut UnixStream) -> std::io::Result<Option<(Option<String>, Vec<u8>)>> {
+/// What the daemon's first line said this connection is.
+enum Preamble {
+    /// `job <who>`: an HTTP(S) proxy connection. `who` is `fg`, a job id, or `None` (`-`).
+    Http(Option<String>),
+    /// `tube <who> <host> <port>`: a raw tube to a target (Stage 19, #22).
+    Tube { who: Option<String>, host: String, port: u16 },
+}
+
+/// The daemon's first line. `job <who>` is an HTTP proxy connection (`fg` for the foreground
+/// command, `-` when it couldn't tell, else a job id); `tube <who> <host> <port>` is a raw tube.
+/// Returns the parsed preamble and whatever followed the line.
+async fn read_preamble(stream: &mut UnixStream) -> std::io::Result<Option<(Preamble, Vec<u8>)>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 512];
     while !buf.contains(&b'\n') {
@@ -618,8 +840,43 @@ async fn read_preamble(stream: &mut UnixStream) -> std::io::Result<Option<(Optio
     let end = buf.iter().position(|b| *b == b'\n').unwrap_or(0);
     let line = String::from_utf8_lossy(&buf[..end]).into_owned();
     let rest = buf.split_off(end + 1);
-    let who = line.strip_prefix("job ").filter(|who| *who != "-").map(str::to_string);
-    Ok(Some((who, rest)))
+    let who = |w: &str| (w != "-").then(|| w.to_string());
+    let mut parts = line.split(' ');
+    let preamble = match parts.next() {
+        Some("job") => Preamble::Http(parts.next().and_then(who)),
+        Some("tube") => {
+            let (Some(w), Some(host), Some(port), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Ok(None);
+            };
+            let Ok(port) = port.parse::<u16>() else { return Ok(None) };
+            Preamble::Tube { who: who(w), host: host.to_string(), port }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((preamble, rest)))
+}
+
+/// Splits a full `http://` or `https://` URL into (tls, host, port, path). Credentials in the URL
+/// and any other scheme are refused.
+fn split_url(url: &str) -> Result<(bool, String, u16, String), String> {
+    let (tls, rest, default) = if let Some(r) = url.strip_prefix("https://").or_else(|| url.strip_prefix("HTTPS://")) {
+        (true, r, 443u16)
+    } else if let Some(r) = url.strip_prefix("http://").or_else(|| url.strip_prefix("HTTP://")) {
+        (false, r, 80u16)
+    } else {
+        return Err(format!("`{url}` must be an http:// or https:// URL"));
+    };
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(at) => (&rest[..at], &rest[at..]),
+        None => (rest, "/"),
+    };
+    if authority.contains('@') {
+        return Err("a URL with credentials isn't allowed".into());
+    }
+    let (host, port) = http::authority(authority, Some(default)).ok_or_else(|| format!("`{url}` has no host"))?;
+    let path = if path.starts_with(['?', '#']) { format!("/{path}") } else { path.to_string() };
+    Ok((tls, host, port, path))
 }
 
 async fn read_head(stream: &mut UnixStream, buf: &mut Vec<u8>) -> Result<http::Head, String> {

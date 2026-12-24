@@ -129,6 +129,18 @@ pub enum SandboxAction {
         #[serde(default)]
         exclude: Vec<String>,
     },
+
+    /// The web requests the intercepting proxy has captured so far (Stage 19, #22). Read-only. The
+    /// answer is [`Outcome::Text`](crate::Outcome::Text): the exchanges as JSON.
+    Intercepted,
+
+    /// Re-send a (possibly mutated) request through the intercepting proxy (Stage 19, #22), checked
+    /// against the scope first. The answer is [`Outcome::Text`](crate::Outcome::Text): the resulting
+    /// exchange as JSON.
+    Replay {
+        /// The request to send.
+        request: crate::ReplayRequest,
+    },
 }
 
 /// A place in a text file, as the agent counts it: **1-based line, 1-based column counted in
@@ -183,6 +195,10 @@ pub enum SandboxActionKind {
     Hover,
     /// [`SandboxAction::RepoMap`]
     RepoMap,
+    /// [`SandboxAction::Intercepted`]
+    Intercepted,
+    /// [`SandboxAction::Replay`]
+    Replay,
 }
 
 /// The budget of a repo map nobody sized, in tokens: what the agent gets when it asks without one,
@@ -195,7 +211,7 @@ impl SandboxActionKind {
     pub const LSP: [SandboxActionKind; 4] = [Self::Diagnostics, Self::Definition, Self::References, Self::Hover];
 
     /// Every kind, in a stable order.
-    pub const ALL: [SandboxActionKind; 13] = [
+    pub const ALL: [SandboxActionKind; 15] = [
         Self::Exec,
         Self::ReadFile,
         Self::WriteFile,
@@ -209,6 +225,8 @@ impl SandboxActionKind {
         Self::References,
         Self::Hover,
         Self::RepoMap,
+        Self::Intercepted,
+        Self::Replay,
     ];
 }
 
@@ -229,6 +247,8 @@ impl SandboxAction {
             Self::References { .. } => SandboxActionKind::References,
             Self::Hover { .. } => SandboxActionKind::Hover,
             Self::RepoMap { .. } => SandboxActionKind::RepoMap,
+            Self::Intercepted => SandboxActionKind::Intercepted,
+            Self::Replay { .. } => SandboxActionKind::Replay,
         }
     }
 
@@ -239,7 +259,7 @@ impl SandboxAction {
 
     /// Whether the action can change state. `Exec` counts as mutating.
     pub fn is_mutating(&self) -> bool {
-        matches!(self, Self::Exec { .. } | Self::WriteFile { .. } | Self::Patch { .. })
+        matches!(self, Self::Exec { .. } | Self::WriteFile { .. } | Self::Patch { .. } | Self::Replay { .. })
     }
 
     /// Whether the action can change the workspace's files, so a checkpoint comes before it:
@@ -253,6 +273,12 @@ impl SandboxActionKind {
     /// Whether this is one of the language-server kinds, [`SandboxActionKind::LSP`].
     pub fn is_lsp(self) -> bool {
         Self::LSP.contains(&self)
+    }
+
+    /// Whether this needs the network proxy and an engagement scope (Stage 19, #22): the
+    /// intercepting-proxy actions, which only a backend with a scoped proxy offers.
+    pub fn needs_proxy(self) -> bool {
+        matches!(self, Self::Intercepted | Self::Replay)
     }
 }
 

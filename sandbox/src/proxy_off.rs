@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
 
-use breacher_contracts::{NetRequest, NetworkPolicy, SandboxEvent};
+use breacher_contracts::{HttpExchange, NetRequest, NetworkPolicy, ReplayRequest, SandboxEvent};
 use tokio::sync::broadcast;
 
 pub(crate) struct Proxy;
@@ -44,6 +44,23 @@ impl Proxy {
 
     /// Stored for parity with the Linux proxy; nothing is enforced here (the network is off).
     pub(crate) fn set_scope(&self, _scope: Option<breacher_contracts::Scope>) {}
+
+    /// No interception off Linux (the network is off): no CA, no captures, no replay, no tubes.
+    pub(crate) fn ca_pem(&self) -> Option<String> {
+        None
+    }
+
+    pub(crate) fn intercepted(&self) -> Vec<HttpExchange> {
+        Vec::new()
+    }
+
+    pub(crate) fn tube_allowed(&self, _host: &str, _port: u16) -> Result<(), String> {
+        Err("target tubes need a Linux host (the network is off here)".into())
+    }
+
+    pub(crate) async fn replay(&self, _request: ReplayRequest) -> Result<HttpExchange, String> {
+        Err("the intercepting proxy needs a Linux host (the network is off here)".into())
+    }
 
     pub(crate) fn begin_foreground(&self) {}
 

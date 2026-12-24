@@ -48,6 +48,14 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 landlock = "0.4"
 libc = "0.2"
 seccompiler = "0.5"
+# The intercepting web proxy (Stage 19 #22, Linux-only like the rest of the proxy): a locally
+# generated CA and per-host leaf certs (rcgen), terminating TLS to in-sandbox clients and
+# re-originating it to the target (rustls/tokio-rustls). All on `ring`, to match the workspace and
+# avoid a C toolchain (no OpenSSL, no aws-lc).
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 
 [target.'cfg(windows)'.dependencies]
 # The Windows sandbox (D-172): an AppContainer profile, the workspace's ACL, one Job Object per

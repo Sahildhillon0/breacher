@@ -417,6 +417,42 @@ async fn set_scope_stores_and_takes_effect_on_the_next_connection() {
     assert_eq!(rig.logged().await.result, NetResult::Allowed);
 }
 
+// --- Raw tubes (Stage 19, #22) ---
+
+impl Rig {
+    /// Connects a raw tube as the daemon would, and sends `early` bytes.
+    async fn connect_tube(&self, job: &str, host: &str, port: u16, early: &[u8]) -> UnixStream {
+        let mut stream = UnixStream::connect(self.proxy.dir().unwrap().join(SOCKET)).await.unwrap();
+        stream.write_all(format!("tube {job} {host} {port}\n").as_bytes()).await.unwrap();
+        stream.write_all(early).await.unwrap();
+        stream
+    }
+}
+
+#[tokio::test]
+async fn a_raw_tube_to_an_in_scope_target_splices_bytes() {
+    let mut rig = rig(NetworkPolicy::Open).await;
+    rig.proxy.set_scope(Some(scope(&["allowed.test"], &[], None)));
+    let mut client = rig.connect_tube("fg", "allowed.test", 443, b"ping").await;
+    let got = rig.received.recv().await.unwrap();
+    assert_eq!(got, b"ping", "the target gets the raw bytes");
+    assert_eq!(answer(&mut client).await, "pong", "and the answer comes back raw");
+    let entry = rig.logged().await;
+    assert_eq!((entry.host.as_str(), entry.port, &entry.result), ("allowed.test", 443, &NetResult::Allowed));
+    assert_eq!(entry.method, None, "a tube is raw: no HTTP method");
+    assert!(entry.bytes_up >= 4 && entry.bytes_down == 4);
+}
+
+#[tokio::test]
+async fn a_raw_tube_to_an_out_of_scope_target_is_blocked() {
+    let mut rig = rig(NetworkPolicy::Open).await;
+    rig.proxy.set_scope(Some(scope(&["*.test"], &["other.test"], None)));
+    let mut client = rig.connect_tube("fg", "other.test", 443, b"ping").await;
+    assert_eq!(answer(&mut client).await, "", "nothing comes back; the tube is refused");
+    assert!(blocked(&rig.logged().await).contains("out of scope"));
+    assert!(rig.received.try_recv().is_err(), "nothing was sent upstream");
+}
+
 #[test]
 fn a_token_bucket_bursts_then_spaces_requests_and_resets_when_idle() {
     let t0 = Instant::now();
