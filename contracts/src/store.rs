@@ -235,6 +235,23 @@ pub trait Store: Send + Sync {
     async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
         Err(StoreError::EngagementNotFound(engagement.id.clone()))
     }
+
+    // --- Evidence (Stage 21, #24/#25) ---
+    //
+    // The default implementations let a store that keeps no evidence (test fakes) compile unchanged;
+    // the production stores override both.
+
+    /// Appends an item to an engagement's evidence set and assigns its id.
+    async fn append_evidence(&self, new: crate::NewEvidence) -> Result<crate::EvidenceItem, StoreError> {
+        let _ = new;
+        Err(StoreError::Backend("this store does not keep evidence".into()))
+    }
+
+    /// An engagement's evidence set, oldest first.
+    async fn load_evidence(&self, engagement: &EngagementId) -> Result<Vec<crate::EvidenceItem>, StoreError> {
+        let _ = engagement;
+        Ok(Vec::new())
+    }
 }
 
 impl AccountUsage {

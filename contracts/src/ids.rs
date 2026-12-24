@@ -89,3 +89,8 @@ id_type!(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Timestamp(pub u64);
+
+id_type!(
+    /// Identifies one item in an engagement's evidence set (Stage 21, #24/#25).
+    EvidenceId
+);
