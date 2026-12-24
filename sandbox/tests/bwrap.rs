@@ -106,8 +106,9 @@ async fn reset_stops_a_running_command_and_keeps_the_workspace() {
 async fn a_dead_daemon_is_unavailable_then_restarted() {
     let scratch = Scratch::new("death");
     let Some(sb) = common::sandbox(&scratch.workspace()) else { return };
-    // PID 2 inside is the daemon (bubblewrap's init is PID 1).
-    assert_eq!(sh(&sb, "cat /proc/2/comm").await.1.trim(), "breacher-sandboxd");
+    // PID 2 inside is the daemon (bubblewrap's init is PID 1). `/proc/<pid>/comm` is truncated to
+    // 15 bytes (TASK_COMM_LEN), so the 17-char "breacher-sandboxd" shows as "breacher-sandbo".
+    assert_eq!(sh(&sb, "cat /proc/2/comm").await.1.trim(), "breacher-sandbo");
     let err = run(&sb, exec("kill -9 2; sleep 5")).await.unwrap_err();
     assert!(matches!(err, SandboxError::Unavailable(_)), "{err:?}");
     assert_eq!(sh(&sb, "echo back").await.1, "back\n");
