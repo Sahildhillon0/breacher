@@ -29,11 +29,10 @@ pub(crate) enum Who {
 /// How long the engine gets to end in good order: more than its own limits together.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// From now on, tells the engine through `stop` when the OS asks this process to end. An engine
-/// stuck in something that doesn't come back never hears it: the process ends at the second
-/// asking, or after [`PATIENCE`].
-pub(crate) fn end_engine(who: Who, stop: impl Fn(Stop) + Send + 'static) -> JoinHandle<()> {
-    let mut asked = Asked::listen(who);
+/// Tells the engine through `stop` when the OS asks this process to end, counting from when `asked`
+/// was made. An engine stuck in something that doesn't come back never hears it: the process ends at
+/// the second asking, or after [`PATIENCE`].
+pub(crate) fn end_engine(who: Who, mut asked: Asked, stop: impl Fn(Stop) + Send + 'static) -> JoinHandle<()> {
     tokio::spawn(async move {
         asked.next().await;
         tracing::info!("the system asked Breacher to end");

@@ -54,6 +54,8 @@ pub(crate) enum UiEvent {
     Switched(Result<breacher_controller::Switch, String>),
     /// The stored sessions for the session list (newest first), or why not.
     SessionsListed(Result<Vec<breacher_contracts::SessionInfo>, String>),
+    /// The stored engagements, for the engagement screen (`/engage`).
+    EngagementsListed(Result<Vec<breacher_contracts::Engagement>, String>),
     /// Transcript matches for the session list's query, or why not.
     SessionsFound { query: String, result: Result<Vec<breacher_contracts::SearchHit>, String> },
     /// A stored session for the replay, or why it can't be read.

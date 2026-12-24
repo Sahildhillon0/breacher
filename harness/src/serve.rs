@@ -77,6 +77,8 @@ pub(crate) async fn run_service(settings: Settings) -> io::Result<()> {
         eprintln!("breacher: a Breacher service is already running for this data directory");
         return Ok(());
     }
+    // Before anyone can reach it, so there is no moment a closing terminal ends a service in use.
+    let asked = Asked::listen(Who::Service);
     let listener = transport::listen(&dir)?;
 
     let (events, events_rx) = mpsc::unbounded_channel();
@@ -98,7 +100,7 @@ pub(crate) async fn run_service(settings: Settings) -> io::Result<()> {
     tracing::info!(at = %listener.describe(), "the Breacher service is listening");
     let accepting = tokio::spawn(accept_loop(listener, state.clone()));
     let hosted = state.clone();
-    let signals = signals::end_engine(Who::Service, move |why| hosted.end(why));
+    let signals = signals::end_engine(Who::Service, asked, move |why| hosted.end(why));
     let result = crate::tui::run_engine(settings, crate::tui::Frontend::service(side)?).await;
     signals.abort();
     state.farewell();

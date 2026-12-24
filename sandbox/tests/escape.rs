@@ -400,7 +400,12 @@ async fn memory_hog(cgroup: bool) {
         background: false,
     };
     let started = Instant::now();
-    let obs = run(&sb, hog).await.expect("the hog must end before its time limit");
+    let obs = run(&sb, hog).await.unwrap_or_else(|err| {
+        panic!(
+            "the hog must end alone, before its time limit (cgroup: {cgroup}, after {:?}): {err:?}",
+            started.elapsed()
+        )
+    });
     match obs.outcome {
         Outcome::Exec { exit_code, .. } => {
             assert_ne!(exit_code, Some(0), "the memory hog was not stopped (cgroup: {cgroup})")

@@ -138,6 +138,7 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
         draw_setup(frame, app, theme, body);
     }
     draw_sessions(frame, app, theme, body);
+    draw_engage(frame, app, theme, body);
     draw_replay(frame, app, theme, body);
     draw_accounts(frame, app, theme, body);
     draw_profile(frame, app, theme, body);
@@ -187,6 +188,9 @@ fn status_line(app: &App, theme: Theme) -> Line<'static> {
         ApprovalMode::Ask => ("mode: ask", Style::new()),
     };
     part(&mut spans, mode.to_string(), style);
+    if let Some(engagement) = &app.engagement {
+        part(&mut spans, format!("⚑ {}", truncate(&safe::line(&engagement.title), 24)), theme.accent());
+    }
     if !app.directory.is_empty() {
         part(&mut spans, format!("cwd {}", safe::line(&short_path(Path::new(&app.directory)))), theme.dim());
     }
@@ -386,6 +390,12 @@ fn draw_sidebar(frame: &mut Frame, app: &App, theme: Theme, area: Rect) {
     if let Some(brain) = &app.brain {
         let brain = format!("{} · {}", brain.provider, brain.model);
         lines.push(Line::styled(truncate(&safe::line(&brain), width), theme.dim()));
+    }
+    if let Some(engagement) = &app.engagement {
+        heading(&mut lines, "Engagement");
+        lines.push(Line::raw(truncate(&safe::line(&engagement.title), width)));
+        let kind = crate::engage_view::kind_text(&engagement.kind);
+        lines.push(Line::styled(truncate(&safe::line(&kind), width), theme.dim()));
     }
     heading(&mut lines, "Context");
     let row = |label: &str, value: String| {
@@ -973,6 +983,12 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
     } else if app.sessions.is_some() {
         "type to search · ↑/↓ choose · enter resume · ctrl-v replay · ctrl-e export · ctrl-u clear · esc close"
             .to_string()
+    } else if let Some(view) = &app.engage {
+        match &view.form {
+            None => "↑/↓ choose · enter set up or go on with it, in a new session · esc close".to_string(),
+            Some(_) => "type to fill in · ↑/↓ field · enter next, and on the last one start · ctrl-u clear · esc back"
+                .to_string(),
+        }
     } else if let Some(view) = &app.profile {
         if view.editing.is_some() {
             "type the value (empty: server default) · enter keep · ctrl-u clear · esc cancel".to_string()
@@ -1076,6 +1092,7 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
     let urgent = app.place.is_some()
         || app.setup.is_some()
         || app.sessions.is_some()
+        || app.engage.is_some()
         || app.network.open
         || app.policy.open
         || app.plan.is_some()
@@ -1618,6 +1635,101 @@ fn draw_sessions(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
     let lines: Vec<Line> = head.into_iter().chain(body.into_iter().skip(skip).take(room)).collect();
     let area = Rect { x: over.x + (over.width - width) / 2, y: over.y, width, height };
     let block = Block::bordered().title(" Sessions ").border_style(theme.accent());
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+/// The engagement screen (`/engage`, D-207), over the panes.
+fn draw_engage(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
+    let Some(view) = app.engage.as_ref() else { return };
+    let width = over.width.min(110);
+    let inner = usize::from(width.saturating_sub(2));
+    let chosen_style = |chosen| if chosen { theme.accent().add_modifier(Modifier::BOLD) } else { Style::new() };
+    let mark = |chosen| Span::styled(if chosen { "› " } else { "  " }, chosen_style(chosen));
+    let mut lines: Vec<Line> = Vec::new();
+    let mut chosen_line = 0;
+    if let Some(form) = &view.form {
+        let what = if form.bounty { "New bug bounty target" } else { "New CTF challenge" };
+        lines.push(Line::styled(what, Style::new().add_modifier(Modifier::BOLD)));
+        lines.push(Line::default());
+        for (i, (field, value)) in form.fields.iter().enumerate() {
+            let chosen = i == form.selected;
+            if chosen {
+                chosen_line = lines.len();
+            }
+            let room = inner.saturating_sub(17);
+            // The end is what is being typed: it stays in sight.
+            let value = safe::line(value);
+            let skip = value.chars().count().saturating_sub(room);
+            let mut shown: String = value.chars().skip(skip).collect();
+            if *field == crate::engage_view::Field::Category {
+                shown = format!("‹ {} ›", form.category());
+            } else if chosen {
+                shown.push('▌');
+            }
+            lines.push(Line::from(vec![
+                mark(chosen),
+                Span::styled(format!("{:<14}", field.label()), theme.dim()),
+                Span::styled(shown, chosen_style(chosen)),
+            ]));
+            if chosen {
+                let hint = wrap(field.hint(), inner.saturating_sub(16));
+                lines.extend(hint.into_iter().map(|row| Line::styled(format!("{:16}{row}", ""), theme.dim())));
+            }
+        }
+    } else {
+        for (i, (name, about)) in [
+            ("New CTF challenge", "files, a service or a web page, and the flag's format"),
+            ("New bug bounty target", "what the program lets you test, and its rules"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chosen = view.selected == i;
+            let about = Span::styled(truncate(about, inner.saturating_sub(26)), theme.dim());
+            lines.push(Line::from(vec![
+                mark(chosen),
+                Span::styled(format!("{name:<24}"), chosen_style(chosen)),
+                about,
+            ]));
+        }
+        lines.push(Line::default());
+        if view.loading() {
+            lines.push(Line::styled("Loading…", theme.dim()));
+        }
+        if let Some(why) = view.list_error() {
+            lines.push(Line::styled(format!("✗ {}", truncate(&safe::line(why), inner.saturating_sub(2))), theme.bad()));
+        }
+        for (i, (engagement, open)) in view.stored().enumerate() {
+            let chosen = view.selected == i + 2;
+            if chosen {
+                chosen_line = lines.len();
+            }
+            let title = truncate(&safe::line(&engagement.title), 40);
+            let mut spans = vec![mark(chosen), Span::styled(format!("{title}  "), chosen_style(chosen))];
+            if open {
+                spans.push(Span::styled("(this session's) ", theme.ok()));
+            }
+            let used: usize = spans.iter().map(Span::width).sum();
+            let kind = safe::line(&crate::engage_view::kind_text(&engagement.kind));
+            spans.push(Span::styled(truncate(&kind, inner.saturating_sub(used)), theme.dim()));
+            lines.push(Line::from(spans));
+        }
+    }
+    let mut foot = vec![Line::default()];
+    if let Some(why) = &view.error {
+        foot.extend(
+            wrap(&format!("✗ {}", safe::line(why)), inner).into_iter().map(|row| Line::styled(row, theme.bad())),
+        );
+    }
+    let warning = "Only test what you are allowed to. Breacher tells the agent the scope but does not enforce it yet.";
+    foot.extend(wrap(warning, inner).into_iter().map(|row| Line::styled(row, theme.pending())));
+    let room = usize::from(over.height.saturating_sub(2)).saturating_sub(foot.len()).max(1);
+    // The chosen row stays in view, with a field's hint under it where there is room.
+    let skip = (chosen_line + 3).saturating_sub(room).min(chosen_line);
+    let lines: Vec<Line> = lines.into_iter().skip(skip).take(room).chain(foot).collect();
+    let area = Rect { x: over.x + (over.width - width) / 2, y: over.y, width, height: over.height };
+    let block = Block::bordered().title(" Engagements ").border_style(theme.accent());
     frame.render_widget(Clear, area);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -3008,6 +3120,52 @@ pub(crate) mod tests {
         let shown = screen(&mut app, 120, 24);
         assert!(shown.contains("Files") && shown.contains("@src/main.rs"), "{shown}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_engagement_screen_fills_in_a_target_and_the_status_line_names_it() {
+        let mut app = started();
+        type_line(&mut app, "/engage");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![crate::app::Effect::ListEngagements]);
+        app.engagements_listed(Ok(Vec::new()));
+        let shown = screen(&mut app, 120, 24);
+        assert!(shown.contains(" Engagements ") && shown.contains("New CTF challenge"), "{shown}");
+        assert!(shown.contains("does not enforce it yet"), "{shown}");
+        app.handle_key(key(KeyCode::Enter));
+        type_line(&mut app, "baby\u{1b}[31m");
+        for _ in 0..4 {
+            app.handle_key(key(KeyCode::Enter));
+        }
+        let shown = screen(&mut app, 120, 24);
+        assert!(
+            shown.contains("baby^[[31m") && shown.contains("at least one target"),
+            "escaped, and why not:\n{shown}"
+        );
+        type_line(&mut app, "rev.bin");
+        app.handle_key(key(KeyCode::Enter));
+        // Small screens keep the field being typed in.
+        assert!(screen(&mut app, 60, 12).contains("Flag format"));
+        let effects = app.handle_key(key(KeyCode::Enter));
+        let [crate::app::Effect::CreateEngagement(draft)] = effects.as_slice() else { panic!("{effects:?}") };
+        assert_eq!(draft.targets.len(), 1);
+        assert!(app.engage.is_some(), "open until it starts");
+        app.engage = None;
+        app.engagement = Some(breacher_contracts::Engagement {
+            id: breacher_contracts::EngagementId::new("e1"),
+            kind: draft.kind.clone(),
+            title: "baby rev".into(),
+            workspace: breacher_contracts::WorkspaceInfo { name: "w".into(), root: "/w".into() },
+            targets: Vec::new(),
+            scope: breacher_contracts::Scope::empty(),
+            toolkit: draft.toolkit(),
+            flag_format: None,
+            created_at: Timestamp(0),
+        });
+        assert!(screen(&mut app, 160, 24).contains("⚑ baby rev"));
+    }
+
+    fn type_line(app: &mut App, text: &str) {
+        text.chars().for_each(|c| drop(app.handle_key(key(KeyCode::Char(c)))));
     }
 
     #[test]

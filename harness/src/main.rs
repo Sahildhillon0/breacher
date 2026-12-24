@@ -16,6 +16,7 @@ mod commands;
 mod config;
 mod copy;
 mod doctor;
+mod engage_view;
 mod git;
 mod knowledge_view;
 mod logging;

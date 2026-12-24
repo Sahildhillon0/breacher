@@ -46,6 +46,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace
       - run: cargo test --workspace --all-features
+      # The sandbox tests run commands into their memory limit. When one takes more down with it than
+      # itself, only the kernel's log says what was killed.
+      - name: What the kernel killed (Linux)
+        if: failure() && runner.os == 'Linux'
+        run: |
+          sudo dmesg | grep -iE 'killed process|oom_reaper|segfault|oom-kill:' | tail -n 60 || true
+          journalctl --user --no-pager -q | grep -iE 'oom|killed|scope' | tail -n 60 || true
+          systemctl is-active systemd-oomd || true
 
   # The release's scripts, without a release (D-187): they parse, and the package manifests
   # render from a SHA256SUMS (and refuse one that misses an archive).
