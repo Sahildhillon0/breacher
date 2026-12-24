@@ -22,6 +22,7 @@ use breacher_brain::ModelInfo;
 use breacher_contracts::{AccountInfo, AuthMethod, NetworkAccess, NetworkPolicy, SandboxEvent, Secret};
 
 use crate::accounts_view::{AccountsKey, AccountsView};
+use crate::engage_view::{Draft, EngageKey, EngageView};
 use crate::knowledge_view::{KnowledgeKey, KnowledgeRow, KnowledgeView};
 use crate::mcp_view::{McpKey, McpRow, McpView};
 use crate::network::{self, Mode, NetworkPanel, PanelKey};
@@ -341,6 +342,12 @@ pub(crate) enum Effect {
     SetNetwork(breacher_contracts::NetworkPolicy),
     /// End the running session (it is already saved) and continue this stored one.
     Resume(SessionId),
+    /// Read the stored engagements for the engagement screen.
+    ListEngagements,
+    /// Store this engagement, then end the running session and start one that belongs to it.
+    CreateEngagement(Box<Draft>),
+    /// The same, for an engagement that is stored already.
+    OpenEngagement(Box<breacher_contracts::Engagement>),
     /// Read this stored session for the replay view (read-only: it never resumes it).
     LoadReplay(SessionId),
     /// Write this stored session's audit export (JSONL, Markdown and HTML).
@@ -494,6 +501,10 @@ pub(crate) struct App {
     pub(crate) root: PathBuf,
     /// The session list (`ctrl-s`), when open.
     pub(crate) sessions: Option<SessionList>,
+    /// The engagement screen (`/engage`, D-207), when open.
+    pub(crate) engage: Option<EngageView>,
+    /// The engagement the session belongs to (Stage 18, #19).
+    pub(crate) engagement: Option<breacher_contracts::Engagement>,
     /// The replay of a stored session (#4, Stage 14), when open: read-only, never resumed.
     pub(crate) replay: Option<ReplayView>,
     /// The accounts screen (`/connect`, D-106).
@@ -614,6 +625,8 @@ impl App {
             directory: String::new(),
             root: PathBuf::new(),
             sessions: None,
+            engage: None,
+            engagement: None,
             replay: None,
             accounts: None,
             profile: None,
@@ -727,6 +740,7 @@ impl App {
             || self.plan.is_some()
             || self.replay.is_some()
             || self.sessions.is_some()
+            || self.engage.is_some()
             || self.profile.is_some()
             || self.accounts.is_some()
             || self.network.open
@@ -957,6 +971,8 @@ impl App {
             if let ListKey::Search(query) = list.paste(&text) {
                 return Some(vec![Effect::SearchSessions(query)]);
             }
+        } else if let Some(view) = self.engage.as_mut() {
+            view.paste(&text);
         } else if let Some(view) = self.profile.as_mut() {
             view.paste(&text);
         } else if let Some(view) = self.accounts.as_mut() {
@@ -1174,6 +1190,21 @@ impl App {
         }
     }
 
+    /// The stored engagements arrived for the engagement screen.
+    pub(crate) fn engagements_listed(&mut self, result: Result<Vec<breacher_contracts::Engagement>, String>) {
+        if let Some(view) = self.engage.as_mut() {
+            view.listed(result);
+        }
+    }
+
+    /// An engagement couldn't be started: the screen says why and keeps what was typed.
+    pub(crate) fn engage_failed(&mut self, why: String) {
+        match self.engage.as_mut() {
+            Some(view) => view.error = Some(why),
+            None => self.note(why),
+        }
+    }
+
     /// Transcript matches arrived for the session list.
     pub(crate) fn sessions_found(&mut self, query: &str, result: Result<Vec<breacher_contracts::SearchHit>, String>) {
         if let Some(list) = self.sessions.as_mut() {
@@ -1185,6 +1216,7 @@ impl App {
     /// from the harness go too; the resumed session's own history replaces them.
     pub(crate) fn start_over(&mut self) {
         self.session = None;
+        self.engagement = None;
         self.conversation.clear();
         self.streaming = None;
         self.queued.clear();
@@ -1776,6 +1808,9 @@ impl App {
         if self.sessions.is_some() {
             return self.sessions_key(key);
         }
+        if self.engage.is_some() {
+            return self.engage_key(key);
+        }
         if self.profile.is_some() {
             return self.profile_key(key);
         }
@@ -2123,6 +2158,20 @@ impl App {
                 vec![Effect::LoadReplay(id)]
             }
             ListKey::Export(id) => vec![Effect::Export(id)],
+        }
+    }
+
+    fn engage_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(view) = self.engage.as_mut() else { return Vec::new() };
+        // It stays open until the session starts, so nothing typed is lost when it can't.
+        match view.key(key) {
+            EngageKey::Nothing => Vec::new(),
+            EngageKey::Close => {
+                self.engage = None;
+                Vec::new()
+            }
+            EngageKey::Create(draft) => vec![Effect::CreateEngagement(draft)],
+            EngageKey::Open(engagement) => vec![Effect::OpenEngagement(engagement)],
         }
     }
 
@@ -2537,6 +2586,10 @@ impl App {
             "terminal" => return Some(self.toggle_terminal()),
             "connect" => return Some(self.open_accounts()),
             "model" => return Some(self.open_model_picker()),
+            "engage" => {
+                self.engage = Some(EngageView::new(self.engagement.as_ref().map(|e| e.id.clone())));
+                return Some(vec![Effect::ListEngagements]);
+            }
             "replay" => {
                 self.sessions = Some(SessionList::new(&self.root, self.session.clone()));
                 return Some(vec![Effect::ListSessions]);

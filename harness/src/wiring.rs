@@ -130,6 +130,11 @@ fn controller_config(
     if !services.instructions.is_empty() {
         config.source_instructions = vec![(SourceId::new("skills"), services.instructions)];
     }
+    if let Some(engagement) = services.engagement {
+        let brief = crate::engage_view::brief(&engagement);
+        config.instructions.push_str(&config.scrubber.scrub(&brief).text);
+        config.engagement = Some(engagement.id);
+    }
     config.policy = workplace.policy();
     config.checks = workplace.checks();
     config.own_sources = breacher_knowledge::Memory::source_ids();
@@ -416,6 +421,8 @@ pub(crate) struct Services {
     pub(crate) instructions: String,
     /// The mode the screen shows, the controller's first command (D-163).
     pub(crate) mode: breacher_contracts::ApprovalMode,
+    /// The engagement the session belongs to, which the agent is told about (D-207).
+    pub(crate) engagement: Option<breacher_contracts::Engagement>,
 }
 
 /// What the accounts screen shows.
@@ -1359,6 +1366,7 @@ pub(crate) mod tests {
             personal: vec![Arc::new(FakeKnowledge) as Arc<dyn Knowledge>],
             instructions: String::new(),
             mode: breacher_contracts::ApprovalMode::Ask,
+            engagement: None,
         }
     }
     use crate::app::tests::key;
@@ -1512,6 +1520,7 @@ pub(crate) mod tests {
                 | UiEvent::SignedIn(_)
                 | UiEvent::AnthropicSignedIn(_)
                 | UiEvent::SessionsListed(_)
+                | UiEvent::EngagementsListed(_)
                 | UiEvent::Replayed(_)
                 | UiEvent::Exported(_)
                 | UiEvent::UndoDiff { .. }
@@ -1849,6 +1858,7 @@ pub(crate) mod tests {
                 personal: Vec::new(),
                 instructions: String::new(),
                 mode: breacher_contracts::ApprovalMode::Ask,
+                engagement: None,
             };
             let store: Arc<dyn Store> = Arc::new(MemoryStore::default());
             (controller(brain, scripted().1, workspace, &place, store, &link, services), ui)
@@ -1916,6 +1926,7 @@ pub(crate) mod tests {
                 personal: vec![Arc::new(FakeKnowledge) as Arc<dyn Knowledge>],
                 instructions: String::new(),
                 mode: breacher_contracts::ApprovalMode::Ask,
+                engagement: None,
             },
         );
         controller.start_session().await.unwrap();

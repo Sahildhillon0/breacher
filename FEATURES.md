@@ -17,6 +17,10 @@ authorized — CTFs you are playing, and programs whose scope and rules of engag
 - **Terminal UI** (`harness/`): a single column like Claude Code's: the transcript, each action as a
   one-line entry (`ctrl+o` shows its output), the message box, and a status line with isolation,
   mode, working directory, account and model, sources and budget.
+- **Engagements**: `/engage` sets up a CTF challenge (files, a service, a URL, the flag's format) or an
+  authorized bug-bounty target (its scope, rate and rules), or goes on with a stored one, in a session of
+  its own that `--continue` and `ctrl+s` bring back. The agent is told the scope; Breacher **doesn't
+  enforce it yet** (Stage 19).
 - **Session pane**: `ctrl+l` opens a left pane with the session's title, its context (tokens,
   used, cached), its skills and its MCP servers.
 - **Modes**: Ask, Plan, Auto and LOCKED, cycled with `m` (`shift-tab` switches Ask/Auto). Sessions
@@ -94,9 +98,6 @@ Tracked in [ISSUES.md](ISSUES.md).
 
 The offensive build-out, planned as Stages 18–21 (ARCHITECTURE.md §12, capabilities #19–#25):
 
-- **Engagements** (Stage 18): open a CTF challenge or a bounty target as a first-class engagement
-  (files, a `nc host port`, a URL, a binary, or in-scope hosts + rules of engagement), resumable
-  with `--continue`.
 - **Offensive toolkit in the sandbox** (Stage 18): pwntools, gdb/pwndbg, radare2 / Ghidra headless,
   binwalk, john/hashcat, ffuf, nmap, sqlmap and an HTTP proxy, confined like everything else.
 - **Scope guard / rules of engagement** (Stage 19): a session-locked allowlist of in-scope targets,

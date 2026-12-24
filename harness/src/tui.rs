@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use breacher_contracts::Credentials;
 use breacher_contracts::{
-    AccountRef, ActionId, Brain, EventSink, KnowledgeEntry, OpenTerminal, Sandbox, SessionId, SourceId, SourceStatus,
-    Store, TerminalEvent, TerminalSize, WorkspaceInfo,
+    AccountRef, ActionId, Brain, Engagement, EventSink, KnowledgeEntry, NewEngagement, OpenTerminal, Sandbox,
+    SessionId, SourceId, SourceStatus, Store, TerminalEvent, TerminalSize, WorkspaceInfo,
 };
 use breacher_contracts::{ApprovalMode, Knowledge};
 use breacher_controller::scrub::Scrubber;
@@ -23,6 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::app::{ActivityState, App, Effect, Speaker};
+use crate::engage_view::Draft;
 use crate::place::Place;
 use crate::ports::{ChannelSink, UiEvent, UiLink};
 use crate::serve::signals::{self, Asked, Stop, Who};
@@ -493,9 +494,21 @@ async fn begin(
         tab.waiting = Some(start);
         return;
     };
-    let resume = continue_target(&mut tab.continue_latest, &**fixed.store, fixed.launch, open, &mut tab.app).await;
+    let mut resume = continue_target(&mut tab.continue_latest, &**fixed.store, fixed.launch, open, &mut tab.app).await;
+    let mut engagement = None;
+    if let Some(id) = &resume {
+        match engagement_of(&**fixed.store, id).await {
+            Ok(found) => engagement = found,
+            Err(why) => {
+                tab.app.note(format!("The latest session can't be continued ({why}): starting a new one."));
+                resume = None;
+            }
+        }
+    }
     match session_services(fixed.models, &tab.workspace, fixed.config, &mut tab.app, &place.sandbox).await {
-        Some(services) => {
+        Some(mut services) => {
+            services.engagement.clone_from(&engagement);
+            tab.app.engagement = engagement;
             if resume.is_some() {
                 // Known before the controller says so: no other tab may resume it meanwhile.
                 tab.app.session = resume.clone();
@@ -887,7 +900,7 @@ async fn session_services(
     app.knowledge_details = details;
     app.knowledge = None;
     app.mcp_view = None;
-    Some(Services { scrubber, sources, personal, instructions, mode: app.mode })
+    Some(Services { scrubber, sources, personal, instructions, mode: app.mode, engagement: None })
 }
 
 /// Gives `scrubber` the fingerprints of every secret Breacher holds now. With `--fake` it holds
@@ -1013,19 +1026,122 @@ async fn resume(
         tab.app.note("Where the agent works is still being set up: resume the session once it is ready.");
         return;
     }
-    let ready = tab.session.as_ref().map(|s| (s.brain.clone(), s.account.clone())).or_else(|| tab.waiting.clone());
-    let (Some(start), Some(place)) = (ready, tab.workplace.clone()) else {
+    let Some((start, place)) = ready(tab) else {
         tab.app.note("Set up a model first (/connect); then the session can be resumed.");
         return;
     };
-    if let Err(err) = store.load_session(&id).await {
-        tab.app.note(format!("That session can't be resumed: {err}. Nothing has changed here."));
-        return;
-    }
+    let engagement = match engagement_of(&**store, &id).await {
+        Ok(engagement) => engagement,
+        Err(why) => {
+            tab.app.note(format!("That session can't be resumed: {why}. Nothing has changed here."));
+            return;
+        }
+    };
     tracing::info!("resuming a stored session");
+    replace_session(tab, start, place, Some(id), engagement, models, store, config, endings).await;
+}
+
+/// A brain, and the account it thinks with.
+type Start = (Arc<dyn Brain>, AccountRef);
+
+/// What a new session of `tab` starts with: the account of the one it runs, or the one waiting.
+fn ready(tab: &Tab) -> Option<(Start, Workplace)> {
+    let start = tab.session.as_ref().map(|s| (s.brain.clone(), s.account.clone())).or_else(|| tab.waiting.clone());
+    start.zip(tab.workplace.clone())
+}
+
+/// The engagement the stored session `id` belongs to, if any. One that can't be read is an error:
+/// the agent would go on without being told the scope.
+async fn engagement_of(store: &dyn Store, id: &SessionId) -> Result<Option<Engagement>, String> {
+    let info = store.load_session(id).await.map_err(|err| err.to_string())?.info;
+    match &info.engagement {
+        Some(id) => store.load_engagement(id).await.map(Some).map_err(|err| err.to_string()),
+        None => Ok(None),
+    }
+}
+
+/// The engagement to start a session for.
+enum Engage {
+    New(Box<Draft>),
+    Stored(Box<Engagement>),
+}
+
+/// Starts a new session for an engagement in `tab`, in place of the one it runs. When it can't, the
+/// screen says why and nothing is stored or ended.
+async fn engage(
+    tab: &mut Tab,
+    what: Engage,
+    models: Option<&Models>,
+    store: &Arc<dyn Store>,
+    config: &crate::config::Config,
+    endings: &mut Endings,
+) {
+    if tab.preparing.is_some() {
+        return tab.app.engage_failed("Where the agent works is still being set up: try again in a moment.".into());
+    }
+    let Some((start, place)) = ready(tab) else {
+        return tab.app.engage_failed("Set up a model first (/connect); then an engagement can start.".into());
+    };
+    let engagement = match what {
+        Engage::Stored(engagement) => *engagement,
+        Engage::New(draft) => {
+            // What is stored holds no secret, as with messages (D-074).
+            let scrub = |text: String| match &tab.app.scrubber {
+                Some(scrubber) => scrubber.scrub(&text).text,
+                None => text,
+            };
+            let toolkit = draft.toolkit();
+            let Draft { kind, title, targets, mut scope, flag_format } = *draft;
+            scope.roe_note = scope.roe_note.map(scrub);
+            let new = NewEngagement {
+                kind,
+                title: scrub(title),
+                workspace: tab.workspace.clone(),
+                targets,
+                scope,
+                toolkit,
+                flag_format,
+                created_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| breacher_contracts::Timestamp(u64::try_from(d.as_millis()).unwrap_or(u64::MAX)))
+                    .unwrap_or(breacher_contracts::Timestamp(0)),
+            };
+            match store.create_engagement(new).await {
+                Ok(engagement) => engagement,
+                Err(err) => return tab.app.engage_failed(format!("It couldn't be stored: {err}.")),
+            }
+        }
+    };
+    tracing::info!("starting a session for an engagement");
+    tab.app.engage = None;
+    let (title, made_in) = (engagement.title.clone(), engagement.workspace.root.clone());
+    replace_session(tab, start, place, None, Some(engagement), models, store, config, endings).await;
+    tab.app.note(format!(
+        "A new session for the engagement \"{title}\". The agent is told its targets and limits, but Breacher does \
+         not enforce them yet: watch what it does."
+    ));
+    if !crate::paths::same_directory(&made_in, &tab.workspace.root) {
+        tab.app.note(format!("It was set up in {}: its files may be only there.", made_in.display()));
+    }
+}
+
+/// Ends the session `tab` runs, which is saved as it goes, and starts another in its place: the
+/// stored session `resume`, or a new one.
+#[allow(clippy::too_many_arguments)]
+async fn replace_session(
+    tab: &mut Tab,
+    start: Start,
+    place: Workplace,
+    resume: Option<SessionId>,
+    engagement: Option<Engagement>,
+    models: Option<&Models>,
+    store: &Arc<dyn Store>,
+    config: &crate::config::Config,
+    endings: &mut Endings,
+) {
     let had_jobs = tab.session.is_some() && tab.app.jobs.values().any(|running| *running);
     tab.link.generation.advance();
-    let mut after = endings.of(Some(&id));
+    let mut after = endings.of(resume.as_ref());
     if let Some(old) = tab.session.take() {
         after.push(tab.end(old, endings));
     }
@@ -1037,16 +1153,18 @@ async fn resume(
         tab.app.note("The background jobs of the session you left are stopped.");
     }
     match session_services(models, &tab.workspace, config, &mut tab.app, &place.sandbox).await {
-        Some(services) => {
+        Some(mut services) => {
+            services.engagement.clone_from(&engagement);
+            tab.app.engagement = engagement;
             // Known before the controller says so: no other tab may resume it meanwhile.
-            tab.app.session = Some(id.clone());
+            tab.app.session.clone_from(&resume);
             tab.session = Some(start_session(
                 start,
                 tab.workspace.clone(),
                 &place,
                 store.clone(),
                 &tab.link,
-                Some(id),
+                resume,
                 services,
                 after,
             ));
@@ -2490,6 +2608,19 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                         let _ = ui_tx.send(UiEvent::SessionsListed(result));
                     });
                 }
+                Effect::ListEngagements => {
+                    let (store, ui_tx) = (store.clone(), ui_tx.clone());
+                    tokio::spawn(async move {
+                        let result = store.list_engagements().await.map_err(|err| err.to_string());
+                        let _ = ui_tx.send(UiEvent::EngagementsListed(result));
+                    });
+                }
+                Effect::CreateEngagement(draft) => {
+                    engage(tab, Engage::New(draft), models.as_deref(), &store, &config, &mut endings).await;
+                }
+                Effect::OpenEngagement(engagement) => {
+                    engage(tab, Engage::Stored(engagement), models.as_deref(), &store, &config, &mut endings).await;
+                }
                 Effect::SearchSessions(query) => {
                     let (store, ui_tx) = (store.clone(), ui_tx.clone());
                     // Each letter typed asks again: a search that hasn't started yet is skipped.
@@ -2912,6 +3043,7 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
         UiEvent::AccountsChanged(result) => return app.accounts_changed(result),
         UiEvent::Switched(result) => return app.switched(result.map(|switch| switch.account)),
         UiEvent::SessionsListed(result) => app.sessions_listed(result),
+        UiEvent::EngagementsListed(result) => app.engagements_listed(result),
         UiEvent::SessionsFound { query, result } => app.sessions_found(&query, result),
         UiEvent::Replayed(result) => app.replayed(result),
         UiEvent::Exported(result) => app.exported(result),
@@ -3397,6 +3529,66 @@ mod tests {
                 assert!(tab.app.session.is_none() && said(tab, "open in another tab"));
             }
         }
+    }
+
+    /// `/engage` starts a session that belongs to the engagement, and resuming that session brings the
+    /// engagement back. A session started otherwise belongs to none.
+    #[tokio::test]
+    async fn an_engagements_session_belongs_to_it_also_when_resumed() {
+        let (store, config) = (empty_store(), crate::config::Config::default());
+        let (mut tab, mut ui) = running_tab(&store).await;
+        let started = |event| match event {
+            breacher_contracts::Event::SessionStarted { session, .. } => Some(session),
+            _ => None,
+        };
+        let plain = heard(&mut ui, started).await;
+        let draft = Draft {
+            kind: breacher_contracts::EngagementKind::Ctf { category: breacher_contracts::Category::Pwn },
+            title: "baby".into(),
+            targets: Vec::new(),
+            scope: breacher_contracts::Scope::empty(),
+            flag_format: None,
+        };
+        let mut endings = Endings::default();
+        engage(&mut tab, Engage::New(Box::new(draft)), None, &store, &config, &mut endings).await;
+        let engagement = store.list_engagements().await.unwrap().remove(0);
+        assert_eq!((engagement.title.as_str(), &engagement.workspace), ("baby", &tab.workspace));
+        let linked = heard(&mut ui, started).await;
+        let of = async |id: &SessionId| store.load_session(id).await.unwrap().info.engagement;
+        assert_eq!((of(&plain).await, of(&linked).await), (None, Some(engagement.id.clone())));
+        assert_eq!(tab.app.engagement.as_ref(), Some(&engagement));
+        assert!(said(&tab, "does not enforce them yet"));
+
+        resume(&mut tab, plain, None, &store, &config, &mut endings).await;
+        assert!(tab.app.engagement.is_none(), "the plain session's");
+        resume(&mut tab, linked, None, &store, &config, &mut endings).await;
+        assert_eq!(tab.app.engagement.as_ref(), Some(&engagement));
+
+        // Gone on with: another session, the same engagement.
+        engage(&mut tab, Engage::Stored(Box::new(engagement.clone())), None, &store, &config, &mut endings).await;
+        let again = heard(&mut ui, started).await;
+        assert_eq!(of(&again).await, Some(engagement.id));
+        assert_eq!(store.list_engagements().await.unwrap().len(), 1);
+    }
+
+    /// With no model yet nothing is stored, and what was typed stays.
+    #[tokio::test]
+    async fn an_engagement_that_cannot_start_is_not_stored() {
+        let (store, config) = (empty_store(), crate::config::Config::default());
+        let mut tabs = three_tabs().await;
+        let tab = tabs.active_mut();
+        tab.app.engage = Some(crate::engage_view::EngageView::new(None));
+        let draft = Draft {
+            kind: breacher_contracts::EngagementKind::Bounty { classes: Vec::new() },
+            title: "acme".into(),
+            targets: Vec::new(),
+            scope: breacher_contracts::Scope::empty(),
+            flag_format: None,
+        };
+        engage(tab, Engage::New(Box::new(draft)), None, &store, &config, &mut Endings::default()).await;
+        let why = tab.app.engage.as_ref().expect("still open").error.clone();
+        assert!(why.as_deref().is_some_and(|why| why.contains("/connect")), "{why:?}");
+        assert!(store.list_engagements().await.unwrap().is_empty());
     }
 
     /// Two agents may work in one directory, but neither tab's undo takes back the other's changes
