@@ -381,6 +381,12 @@ pub(crate) enum Effect {
     MergeWorktree(Worktree),
     /// Remove a worktree and its branch.
     RemoveWorktree(Worktree),
+    /// Suspend the TUI and run the host offensive-tools installer (`/tools`, Stage 20): `sudo bash
+    /// packaging/toolkit/setup.sh`, with `--ghidra` when asked. Handled only for the local
+    /// terminal; the background service has no host TTY and declines.
+    RunHostInstall {
+        ghidra: bool,
+    },
 }
 
 /// Everything the TUI shows.
@@ -520,6 +526,9 @@ pub(crate) struct App {
     /// The engagement's target connections, shown read-only (`/targets`, #22): open tubes, the
     /// SOCKS port, and captured web exchanges.
     pub(crate) targets: crate::targets_view::TargetsView,
+    /// The offensive-tools installer wizard (`/tools`, Stage 20): which toolkit tools are installed
+    /// and which are missing, with a keypress to install the missing OS tools.
+    pub(crate) tools: crate::tools_view::ToolsView,
     /// The policy in force and where each rule came from (`ctrl+p`, #5).
     pub(crate) policy: PolicyView,
     /// The knowledge panel (`ctrl-k`, D-148), when open.
@@ -640,6 +649,7 @@ impl App {
             network: NetworkPanel::default(),
             scope: crate::scope_view::ScopeView::default(),
             targets: crate::targets_view::TargetsView::default(),
+            tools: crate::tools_view::ToolsView::default(),
             policy: PolicyView::default(),
             knowledge: None,
             mcp_view: None,
@@ -755,6 +765,7 @@ impl App {
             || self.network.open
             || self.scope.open
             || self.targets.open
+            || self.tools.open
             || self.policy.open
             || self.knowledge.is_some()
             || self.mcp_view.is_some()
@@ -1837,6 +1848,9 @@ impl App {
         if self.targets.open {
             return self.targets_key(key);
         }
+        if self.tools.open {
+            return self.tools_key(key);
+        }
         if self.policy.open {
             return self.policy_key(key);
         }
@@ -2455,6 +2469,23 @@ impl App {
         Vec::new()
     }
 
+    /// The tools wizard's keys (`/tools`, Stage 20): esc closes, pgup/pgdn scroll, `r` re-detects,
+    /// and `i` (or `g`, which adds Ghidra) suspends the TUI to install the missing OS tools on the
+    /// host. The install keys act only when there is something to install on this Linux host.
+    fn tools_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.tools.open = false,
+            KeyCode::PageUp => self.tools.scroll = self.tools.scroll.saturating_sub(5),
+            KeyCode::PageDown => self.tools.scroll = self.tools.scroll.saturating_add(5),
+            KeyCode::Home => self.tools.scroll = 0,
+            KeyCode::Char('r') => self.tools.refresh(),
+            KeyCode::Char('i') if self.tools.can_install() => return vec![Effect::RunHostInstall { ghidra: false }],
+            KeyCode::Char('g') if self.tools.can_install() => return vec![Effect::RunHostInstall { ghidra: true }],
+            _ => {}
+        }
+        Vec::new()
+    }
+
     /// The web exchanges the sandbox's intercepting proxy captured arrived (`/targets`, #22), or
     /// why they couldn't be read. URLs are secret-scrubbed before they are stored.
     pub(crate) fn intercepted(&mut self, result: Result<Vec<breacher_contracts::HttpExchange>, String>) {
@@ -2650,6 +2681,10 @@ impl App {
                 self.targets.error = None;
                 // Fetch the captured web exchanges fresh each time the view opens.
                 return Some(vec![Effect::ListIntercepted]);
+            }
+            "tools" => {
+                self.tools.open();
+                return Some(Vec::new());
             }
             "mcp" => {
                 self.open_mcp();
@@ -5104,6 +5139,20 @@ pub(crate) mod tests {
         assert_eq!(app.handle_key(key(KeyCode::Char('r'))), vec![Effect::ListIntercepted]);
         assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
         assert!(!app.targets.open);
+    }
+
+    #[test]
+    fn slash_tools_opens_the_tools_wizard_and_esc_closes_it() {
+        let mut app = App::new(false);
+        type_text(&mut app, "/tools");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.tools.open, "the wizard opens");
+        assert!(app.tools.detected, "opening detects the tools");
+        // `r` re-detects without closing; esc closes.
+        assert!(app.handle_key(key(KeyCode::Char('r'))).is_empty());
+        assert!(app.tools.open);
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.tools.open);
     }
 
     #[test]
