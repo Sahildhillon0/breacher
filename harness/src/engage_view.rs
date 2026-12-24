@@ -484,7 +484,7 @@ pub(crate) fn brief(engagement: &Engagement) -> String {
 /// The shipped playbook packs (#23) relevant to an engagement, by its CTF category or bounty
 /// classes. The agent is pointed at these in its brief and loads them on demand.
 fn playbooks(engagement: &Engagement) -> Vec<&'static str> {
-    match &engagement.kind {
+    let mut packs = match &engagement.kind {
         EngagementKind::Ctf { category } => vec![match category {
             Category::Web => "ctf-web",
             Category::Pwn => "ctf-pwn",
@@ -504,7 +504,10 @@ fn playbooks(engagement: &Engagement) -> Vec<&'static str> {
                 BountyClass::Other(_) => None,
             })
             .collect(),
-    }
+    };
+    // Every engagement ends in a deliverable: point at the writeup/report playbook too (#25).
+    packs.push("offensive-report");
+    packs
 }
 
 /// The network scope the sandbox enforces for an engagement (#21): a bounty's authored scope, or
@@ -647,9 +650,9 @@ mod tests {
     #[test]
     fn playbooks_match_the_category_and_the_bounty_classes() {
         let ctf = engagement(created(fill(false, &["t", "", "a.bin", r"F\{x\}"]).1));
-        assert_eq!(playbooks(&ctf), vec!["ctf-web"], "web is the default category");
+        assert_eq!(playbooks(&ctf), vec!["ctf-web", "offensive-report"], "web is the default category");
         let bounty = engagement(created(fill(true, &["t", "idor, xss", "api.acme.com", "", "", ""]).1));
-        assert_eq!(playbooks(&bounty), vec!["bounty-idor", "bounty-xss"]);
+        assert_eq!(playbooks(&bounty), vec!["bounty-idor", "bounty-xss", "offensive-report"]);
     }
 
     #[test]

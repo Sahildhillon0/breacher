@@ -214,6 +214,7 @@ fn the_shipped_offensive_packs_are_listed_and_trusted() {
         "bounty-xss",
         "bounty-auth",
         "bounty-injection",
+        "offensive-report",
     ] {
         assert!(names.iter().any(|name| name == want), "missing shipped pack {want}: {names:?}");
     }

@@ -395,6 +395,15 @@ pub(crate) enum Effect {
     /// Capture the latest intercepted web request(s) from the sandbox, build a re-runnable PoC and
     /// record it in this engagement's evidence set (`/poc`, Stage 21, #24).
     CapturePoc(breacher_contracts::EngagementId),
+    /// Read this engagement's evidence, build a CTF writeup or bounty report and write it under
+    /// [`paths::reports_dir`](crate::paths::reports_dir) (`/report`, Stage 21, #25).
+    WriteReport(breacher_contracts::Engagement),
+    /// Append a free-text note to this engagement's evidence set, so the report can cite it
+    /// (`/note <text>`, Stage 21, #25).
+    AddNote {
+        engagement: breacher_contracts::EngagementId,
+        text: String,
+    },
 }
 
 /// Everything the TUI shows.
@@ -2631,6 +2640,22 @@ impl App {
         }
     }
 
+    /// An evidence report was built and written (where), or why not (`/report`, #25).
+    pub(crate) fn report_written(&mut self, result: Result<String, String>) {
+        self.notice = Some(match result {
+            Ok(done) => done,
+            Err(why) => format!("The report wasn't written: {why}"),
+        });
+    }
+
+    /// A note was appended to the evidence set, or why not (`/note`, #25). Shown in the transcript.
+    pub(crate) fn note_added(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(message) => self.note(message),
+            Err(why) => self.note(format!("Couldn't add the note: {why}")),
+        }
+    }
+
     /// The sandbox applied a network policy, or couldn't. A change is recorded in the session.
     pub(crate) fn network_set(&mut self, result: Result<NetworkPolicy, String>) -> Vec<Effect> {
         match result {
@@ -2839,6 +2864,31 @@ impl App {
                     None => {
                         self.note("No engagement — set one up with /engage to capture a PoC.");
                         Vec::new()
+                    }
+                });
+            }
+            "report" => {
+                return Some(match self.engagement.as_ref() {
+                    Some(engagement) => vec![Effect::WriteReport(engagement.clone())],
+                    None => {
+                        self.note("No engagement — open one with /engage first, then /report.");
+                        Vec::new()
+                    }
+                });
+            }
+            "note" => {
+                let text = arguments.trim();
+                return Some(match (self.engagement.as_ref(), text.is_empty()) {
+                    (None, _) => {
+                        self.note("No engagement — open one with /engage first, then /note <text>.");
+                        Vec::new()
+                    }
+                    (Some(_), true) => {
+                        self.note("Nothing to note — write the note after the command, e.g. /note found a SQLi.");
+                        Vec::new()
+                    }
+                    (Some(engagement), false) => {
+                        vec![Effect::AddNote { engagement: engagement.id.clone(), text: text.to_string() }]
                     }
                 });
             }
@@ -5382,6 +5432,47 @@ pub(crate) mod tests {
         assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::CapturePoc(EngagementId::new("e1"))]);
         app.poc_captured(Ok("Captured a PoC from 1 request(s): GET … → 200. See it in /evidence.".into()));
         assert!(app.conversation.iter().any(|e| e.text.contains("Captured a PoC")));
+    }
+
+    #[test]
+    fn slash_report_builds_only_with_an_engagement() {
+        let mut app = App::new(false);
+        // No engagement: nothing is written, and it says so.
+        type_text(&mut app, "/report");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.conversation.iter().any(|e| e.text.contains("No engagement")));
+        // With an engagement it asks to build the report for that engagement.
+        let engagement = an_engagement("e1");
+        app.engagement = Some(engagement.clone());
+        type_text(&mut app, "/report");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::WriteReport(engagement)]);
+        app.report_written(Ok(
+            "Wrote the report (2 evidence item(s)) to /tmp/r.md. Review it before sharing it.".into()
+        ));
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("Wrote the report")));
+    }
+
+    #[test]
+    fn slash_note_appends_only_with_an_engagement_and_text() {
+        use breacher_contracts::EngagementId;
+        let mut app = App::new(false);
+        // No engagement: nothing is added.
+        type_text(&mut app, "/note found a SQLi");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.conversation.iter().any(|e| e.text.contains("No engagement")));
+        // An engagement but no text: it asks for the note.
+        app.engagement = Some(an_engagement("e1"));
+        type_text(&mut app, "/note");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.conversation.iter().any(|e| e.text.contains("Nothing to note")));
+        // An engagement and text: it appends the note to the evidence set.
+        type_text(&mut app, "/note found a SQLi");
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            vec![Effect::AddNote { engagement: EngagementId::new("e1"), text: "found a SQLi".into() }]
+        );
+        app.note_added(Ok("Noted. It is in the evidence set, and /report will cite it.".into()));
+        assert!(app.conversation.iter().any(|e| e.text.contains("Noted.")));
     }
 
     #[test]

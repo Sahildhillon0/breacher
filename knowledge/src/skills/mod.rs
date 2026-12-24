@@ -312,6 +312,7 @@ const BUILTIN: &[&str] = &[
     include_str!("../../skills/bounty-xss/SKILL.md"),
     include_str!("../../skills/bounty-auth/SKILL.md"),
     include_str!("../../skills/bounty-injection/SKILL.md"),
+    include_str!("../../skills/offensive-report/SKILL.md"),
 ];
 
 /// The shipped packs as [`Skill`]s. A pack without a `name` in its frontmatter is skipped (it can't
