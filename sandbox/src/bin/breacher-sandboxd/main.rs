@@ -671,9 +671,7 @@ mod daemon {
                 }
                 SandboxAction::Intercepted | SandboxAction::Replay { .. } => self.outcome(
                     id,
-                    Outcome::Failed {
-                        message: "the intercepting proxy is handled on the host, not the daemon".into(),
-                    },
+                    Outcome::Failed { message: "the intercepting proxy is handled on the host, not the daemon".into() },
                 ),
                 SandboxAction::JobStatus { job } => self.outcome(id, self.background.answer(&job, None)),
                 SandboxAction::JobOutput { job, tail_bytes } => {

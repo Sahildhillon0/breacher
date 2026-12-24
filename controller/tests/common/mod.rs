@@ -291,7 +291,9 @@ impl Sandbox for FakeSandbox {
             actions: SandboxActionKind::ALL
                 .into_iter()
                 .filter(|kind| {
-                    (self.lsp || !kind.is_lsp()) && (self.map.is_some() || *kind != SandboxActionKind::RepoMap)
+                    (self.lsp || !kind.is_lsp())
+                        && (self.map.is_some() || *kind != SandboxActionKind::RepoMap)
+                        && !kind.needs_proxy()
                 })
                 .collect(),
         }
@@ -316,6 +318,9 @@ impl Sandbox for FakeSandbox {
             | SandboxAction::Definition { .. }
             | SandboxAction::References { .. }
             | SandboxAction::Hover { .. } => return Err(SandboxError::Unsupported("language servers".into())),
+            SandboxAction::Intercepted | SandboxAction::Replay { .. } => {
+                return Err(SandboxError::Unsupported("intercepting proxy".into()));
+            }
             SandboxAction::RepoMap { .. } => match &self.map {
                 Some(map) => Outcome::Text { content: map.clone() },
                 None => return Err(SandboxError::Unsupported("a repo map".into())),

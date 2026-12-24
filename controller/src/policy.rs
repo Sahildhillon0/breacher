@@ -170,6 +170,10 @@ pub(crate) fn describe(action: &Action) -> String {
             SandboxAction::JobStatus { job } => format!("check on job `{job}`"),
             SandboxAction::JobOutput { job, .. } => format!("read the output of job `{job}`"),
             SandboxAction::JobStop { job } => format!("stop job `{job}`"),
+            SandboxAction::Intercepted => "list the intercepted web requests".to_string(),
+            SandboxAction::Replay { request } => {
+                format!("replay a {} request to {}", request.method, request.url)
+            }
             SandboxAction::Diagnostics { paths } => {
                 format!("ask the language server about `{}`", paths.join("`, `"))
             }
