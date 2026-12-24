@@ -40,6 +40,7 @@ fn new_session(at: u64) -> NewSession {
         workspace: WorkspaceInfo { name: "demo".into(), root: std::env::temp_dir().join("demo") },
         account: AccountRef::new("anthropic", "default"),
         started_at: Timestamp(at),
+        engagement: None,
     }
 }
 
@@ -168,7 +169,8 @@ async fn a_version_1_file_gains_usage_and_keeps_its_sessions() {
         let store = SqliteStore::open(scratch.db()).await.unwrap();
         assert_eq!(user_version(&scratch.db()), latest());
         let old = breacher_contracts::SessionId::new("old");
-        assert_eq!(store.load_session(&old).await.unwrap().info.started_at, Timestamp(7));
+        let info = store.load_session(&old).await.unwrap().info;
+        assert_eq!((info.started_at, info.engagement), (Timestamp(7), None));
         let record = |usage| breacher_contracts::UsageRecord {
             account: account.clone(),
             model: "m".into(),
@@ -183,6 +185,60 @@ async fn a_version_1_file_gains_usage_and_keeps_its_sessions() {
     expected.add(Some(&usage));
     expected.add(None);
     assert_eq!(store.usage_by_account().await.unwrap(), vec![expected]);
+}
+
+/// A file from before engagements (version 2, the last one without them) keeps its sessions, which
+/// belong to none, and can hold new ones that do.
+#[tokio::test]
+async fn a_version_2_file_gains_engagements_and_keeps_its_sessions() {
+    let scratch = Scratch::new("v2");
+    std::fs::create_dir_all(scratch.db().parent().unwrap()).unwrap();
+    {
+        let mut conn = raw(&scratch.db());
+        let tx = conn.transaction().unwrap();
+        for step in &crate::sqlite::MIGRATIONS[..2] {
+            tx.execute_batch(step).unwrap();
+        }
+        tx.pragma_update(None, "user_version", 2).unwrap();
+        tx.execute(
+            "INSERT INTO sessions (id, workspace, account, started_at, first_message) VALUES ('old', ?1, ?2, 7, 'hi')",
+            [
+                serde_json::to_string(&new_session(7).workspace).unwrap(),
+                serde_json::to_string(&new_session(7).account).unwrap(),
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO messages (session_id, text, body) VALUES ('old', 'hi', ?1)",
+            [serde_json::to_string(&user("hi")).unwrap()],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    let linked = {
+        let store = SqliteStore::open(scratch.db()).await.unwrap();
+        let engagement = store
+            .create_engagement(breacher_contracts::NewEngagement {
+                kind: breacher_contracts::EngagementKind::Bounty { classes: vec![] },
+                title: "acme".into(),
+                workspace: new_session(8).workspace,
+                targets: vec![],
+                scope: breacher_contracts::Scope::empty(),
+                toolkit: breacher_contracts::ToolkitProfile::default(),
+                flag_format: None,
+                created_at: Timestamp(8),
+            })
+            .await
+            .unwrap();
+        store.create_session(NewSession { engagement: Some(engagement.id), ..new_session(8) }).await.unwrap()
+    };
+    assert_eq!(user_version(&scratch.db()), latest());
+    let store = SqliteStore::open(scratch.db()).await.unwrap();
+    let old = store.load_session(&breacher_contracts::SessionId::new("old")).await.unwrap();
+    assert_eq!((old.info.engagement.clone(), old.messages), (None, vec![user("hi")]));
+    assert_eq!(store.search("hi").await.unwrap().len(), 1, "still found");
+    assert!(linked.engagement.is_some());
+    assert_eq!(store.list_sessions().await.unwrap(), vec![linked, old.info], "kept across a reopen");
 }
 
 /// A plain connection, patient with a store thread still closing its own.

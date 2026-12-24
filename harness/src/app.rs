@@ -3719,6 +3719,7 @@ pub(crate) mod tests {
             account: AccountRef::new("anthropic", "default"),
             started_at: Timestamp(0),
             first_message: Some(format!("start of {id}")),
+            engagement: None,
         }
     }
 
@@ -4185,6 +4186,7 @@ pub(crate) mod tests {
                 checkpoints: false,
                 lsp: false,
                 services: false,
+                toolkit: Vec::new(),
                 actions: Vec::new(),
             },
         });
@@ -4524,6 +4526,7 @@ pub(crate) mod tests {
             checkpoints: false,
             lsp: false,
             services: false,
+            toolkit: Vec::new(),
             actions: Vec::new(),
         }
     }
@@ -4561,6 +4564,7 @@ pub(crate) mod tests {
                 checkpoints: false,
                 lsp: false,
                 services: false,
+                toolkit: Vec::new(),
                 actions: Vec::new(),
             },
         });
@@ -4821,6 +4825,7 @@ pub(crate) mod tests {
                 checkpoints: true,
                 lsp: false,
                 services: false,
+                toolkit: Vec::new(),
                 actions: breacher_contracts::SandboxActionKind::ALL.to_vec(),
             },
         });

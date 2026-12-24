@@ -28,6 +28,9 @@ fn random_id() -> Result<String, StoreError> {
 #[async_trait]
 impl Store for MemoryStore {
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError> {
+        if let Some(id) = &new.engagement {
+            self.load_engagement(id).await?;
+        }
         let mut all = self.sessions.lock().unwrap();
         let info = SessionInfo {
             id: breacher_contracts::SessionId::new(random_id()?),
@@ -35,6 +38,7 @@ impl Store for MemoryStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         all.push(SessionRecord { info: info.clone(), messages: vec![], actions: vec![] });
         Ok(info)
@@ -188,6 +192,7 @@ mod tests {
             workspace: breacher_contracts::WorkspaceInfo { name: "w".into(), root: std::path::PathBuf::from("/w") },
             account: breacher_contracts::AccountRef::new("local", "default"),
             started_at: Timestamp(0),
+            engagement: None,
         };
         let first = store.create_session(new()).await.unwrap().id;
         let second = store.create_session(new()).await.unwrap().id;

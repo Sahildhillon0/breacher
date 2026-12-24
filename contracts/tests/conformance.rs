@@ -22,6 +22,7 @@ struct MemStore {
     usage: Mutex<Vec<(SessionId, UsageRecord)>>,
     unknown_cost_is_zero: bool, // bug switch: counts a step with no price as costing nothing
     engagements: Mutex<Vec<Engagement>>,
+    any_engagement: bool, // bug switch: takes a session for an engagement it doesn't have
 }
 
 impl MemStore {
@@ -35,6 +36,9 @@ impl MemStore {
 #[async_trait]
 impl Store for MemStore {
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError> {
+        if let Some(id) = new.engagement.as_ref().filter(|_| !self.any_engagement) {
+            self.load_engagement(id).await?;
+        }
         let mut all = self.sessions.lock().unwrap();
         let info = SessionInfo {
             id: SessionId::new(format!("s{}", all.len() + 1)),
@@ -42,6 +46,7 @@ impl Store for MemStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         all.push(SessionRecord { info: info.clone(), messages: vec![], actions: vec![] });
         Ok(info)
@@ -169,6 +174,12 @@ impl Store for MemStore {
             None => Err(StoreError::EngagementNotFound(engagement.id.clone())),
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "a session for an unknown engagement must be refused")]
+fn store_suite_catches_a_session_of_an_unknown_engagement() {
+    block_on(conformance::store::run(|| MemStore { any_engagement: true, ..Default::default() }));
 }
 
 #[test]
@@ -654,6 +665,7 @@ impl Sandbox for MemSandbox {
             checkpoints: self.checkpoints,
             lsp: self.lsp,
             services: false,
+            toolkit: Vec::new(),
             actions,
         }
     }

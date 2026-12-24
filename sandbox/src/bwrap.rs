@@ -1259,6 +1259,7 @@ impl Sandbox for BwrapSandbox {
             checkpoints: self.inner.checkpoints.is_some(),
             lsp: true,
             services: landlock || !self.inner.started.load(Ordering::Relaxed),
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL.to_vec(),
         }
     }

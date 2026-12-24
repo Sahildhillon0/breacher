@@ -9,7 +9,7 @@ use crate::{
 };
 
 fn new_session(at: Timestamp) -> NewSession {
-    NewSession { workspace: workspace(), account: account(), started_at: at }
+    NewSession { workspace: workspace(), account: account(), started_at: at, engagement: None }
 }
 
 /// Runs every scenario, each on a fresh store from `fresh`.
@@ -23,6 +23,42 @@ pub async fn run<S: Store, F: Fn() -> S>(fresh: F) {
     first_message_is_the_first_user_text(&fresh()).await;
     usage_adds_up_per_account_and_unknown_is_never_zero(&fresh()).await;
     engagements_round_trip(&fresh()).await;
+    a_session_keeps_its_engagement(&fresh()).await;
+}
+
+async fn a_session_keeps_its_engagement(store: &dyn Store) {
+    let engagement = store
+        .create_engagement(NewEngagement {
+            kind: EngagementKind::Ctf { category: Category::Web },
+            title: "login".into(),
+            workspace: workspace(),
+            targets: vec![],
+            scope: Scope::empty(),
+            toolkit: ToolkitProfile::default(),
+            flag_format: None,
+            created_at: T0,
+        })
+        .await
+        .unwrap()
+        .id;
+    let linked = NewSession { engagement: Some(engagement.clone()), ..new_session(T0) };
+    // One engagement, several sessions.
+    for _ in 0..2 {
+        let info = store.create_session(linked.clone()).await.expect("a session of an engagement");
+        assert_eq!(info.engagement.as_ref(), Some(&engagement), "create_session returns the engagement");
+        assert_eq!(store.load_session(&info.id).await.unwrap().info, info, "load_session keeps the engagement");
+        assert!(store.list_sessions().await.unwrap().contains(&info), "list_sessions keeps the engagement");
+    }
+    let plain = store.create_session(new_session(T0)).await.unwrap();
+    assert_eq!(store.load_session(&plain.id).await.unwrap().info.engagement, None, "an ordinary session has none");
+
+    let before = store.list_sessions().await.unwrap().len();
+    let ghost = NewSession { engagement: Some(EngagementId::new("ghost")), ..new_session(T0) };
+    assert!(
+        matches!(store.create_session(ghost).await, Err(StoreError::EngagementNotFound(_))),
+        "a session for an unknown engagement must be refused"
+    );
+    assert_eq!(store.list_sessions().await.unwrap().len(), before, "a refused session isn't stored");
 }
 
 async fn engagements_round_trip(store: &dyn Store) {

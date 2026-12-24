@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, ApprovalMode, ApprovalPort, ApprovedBy, Brain,
-    BrainError, BrainEvent, BrainInfo, BrainStream, Content, Context, Decision, Event, EventSink, Intent, Knowledge,
-    KnowledgeAction, KnowledgeEntry, KnowledgeError, Message, NetRequest, NetResult, NetworkAccess, NetworkPolicy,
-    NewSession, Observation, Outcome, Primer, PrimerSection, ProviderId, Role, Sandbox, SandboxAction,
+    BrainError, BrainEvent, BrainInfo, BrainStream, Content, Context, Decision, EngagementId, Event, EventSink, Intent,
+    Knowledge, KnowledgeAction, KnowledgeEntry, KnowledgeError, Message, NetRequest, NetResult, NetworkAccess,
+    NetworkPolicy, NewSession, Observation, Outcome, Primer, PrimerSection, ProviderId, Role, Sandbox, SandboxAction,
     SandboxActionKind, SandboxCapabilities, SandboxError, SearchHit, SessionId, SessionInfo, SessionRecord, SourceId,
     SourceInfo, SourceStatus, Store, StoreError, Timestamp, ToolSpec, TurnId, Usage, Verdict, WorkerError, WorkerLease,
     WorkerPlace, WorkerWork, Workers, WorkspaceInfo,
@@ -123,6 +123,7 @@ impl Sandbox for EchoSandbox {
             checkpoints: false,
             lsp: false,
             services: false,
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL
                 .into_iter()
                 .filter(|kind| !kind.is_lsp() && *kind != SandboxActionKind::RepoMap)
@@ -343,6 +344,7 @@ impl Store for MemoryStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         sessions.push(SessionRecord { info: info.clone(), messages: Vec::new(), actions: Vec::new() });
         Ok(info)
@@ -2422,6 +2424,58 @@ async fn one_finished_session() -> Arc<MemoryStore> {
 }
 
 #[tokio::test]
+async fn a_new_session_belongs_to_the_configured_engagement() {
+    let store = Arc::new(MemoryStore::default());
+    let workspace = WorkspaceInfo { name: "demo".into(), root: std::env::temp_dir() };
+    let scrubber = Arc::new(Scrubber::with_key([7; 32]));
+    let mut config = ControllerConfig::new(workspace, AccountRef::new("scripted", "default"), "", scrubber);
+    config.engagement = Some(EngagementId::new("e1"));
+    let mut controller = Controller::new(
+        ScriptedBrain::new(vec![]),
+        Arc::new(EchoSandbox),
+        store.clone(),
+        Arc::new(FakeKnowledge),
+        ScriptedApprovals::allowing(),
+        Arc::new(RecordingSink::default()),
+        config,
+    );
+    let info = controller.start_session().await.unwrap();
+    assert_eq!(info.engagement, Some(EngagementId::new("e1")));
+    assert_eq!(store.record(info.id.as_str()).info.engagement, info.engagement);
+}
+
+/// The rig is configured with none: the resumed session says which, and its worker gets the same.
+#[tokio::test]
+async fn a_resumed_sessions_workers_belong_to_its_engagement() {
+    let store = Arc::new(MemoryStore::default());
+    let new = NewSession {
+        workspace: WorkspaceInfo { name: "demo".into(), root: std::env::temp_dir() },
+        account: AccountRef::new("scripted", "default"),
+        started_at: Timestamp(0),
+        engagement: Some(EngagementId::new("e1")),
+    };
+    store.create_session(new).await.unwrap();
+    let brain = ScriptedBrain::new(vec![
+        step(vec![intent(Intent::Act { request: spawn_request("a1", "look around") })]),
+        step(vec![intent(Intent::Say { text: "looked".into() })]),
+        step(vec![intent(Intent::Done { summary: "done".into() })]),
+    ]);
+    let rig = Rig::launch_with(
+        brain,
+        ScriptedApprovals::allowing(),
+        Arc::new(EchoSandbox),
+        MAX_STEPS,
+        store.clone(),
+        Some(SessionId::new("s1")),
+        Arc::new(FakeKnowledge),
+        Some(WorkerPlaces::new(Arc::new(EchoSandbox))),
+    )
+    .await;
+    rig.turn("go").await;
+    assert_eq!(store.record("s2").info.engagement, Some(EngagementId::new("e1")), "the worker's session");
+}
+
+#[tokio::test]
 async fn resume_replays_the_history_to_the_brain_without_summaries() {
     let store = one_finished_session().await;
     assert!(store.record("s1").messages.contains(&summary("ran it")), "the summary is stored");
@@ -2527,7 +2581,12 @@ async fn resume_closes_a_tool_call_left_without_a_result() {
 async fn resume_with_another_account_says_so() {
     let store = Arc::new(MemoryStore::default());
     let workspace = WorkspaceInfo { name: "demo".into(), root: std::env::temp_dir() };
-    let new = NewSession { workspace, account: AccountRef::new("anthropic", "work"), started_at: Timestamp(0) };
+    let new = NewSession {
+        workspace,
+        account: AccountRef::new("anthropic", "work"),
+        started_at: Timestamp(0),
+        engagement: None,
+    };
     store.create_session(new).await.unwrap();
     store.append_message(&SessionId::new("s1"), text(Role::User, "hi")).await.unwrap();
 

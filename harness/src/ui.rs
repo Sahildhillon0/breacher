@@ -3021,6 +3021,7 @@ pub(crate) mod tests {
             account: AccountRef::new("anthropic", "work"),
             started_at: Timestamp(0),
             first_message: Some(first.into()),
+            engagement: None,
         };
         app.sessions_listed(Ok(vec![
             info("s1", app.root.clone(), "fix \u{1b}[31mthe build\nsecond line"),
@@ -3063,6 +3064,7 @@ pub(crate) mod tests {
                 checkpoints: false,
                 lsp: false,
                 services: false,
+                toolkit: Vec::new(),
                 actions: SandboxActionKind::ALL.to_vec(),
             },
         });

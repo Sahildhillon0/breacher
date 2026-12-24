@@ -91,6 +91,10 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX engagements_by_created ON engagements (created_at DESC);
     ",
+    // 4: the engagement a session works on; NULL for an ordinary one, and for every older one.
+    "
+    ALTER TABLE sessions ADD COLUMN engagement_id TEXT REFERENCES engagements (id);
+    ",
 ];
 
 /// The schema version this build writes.
@@ -325,13 +329,15 @@ fn millis(at: Timestamp) -> i64 {
     i64::try_from(at.0).unwrap_or(i64::MAX)
 }
 
-/// Reads one `sessions` row (`id, workspace, account, started_at, first_message`).
-fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String, i64, Option<String>)> {
-    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+/// One `sessions` row, its columns as in [`SESSION_COLUMNS`].
+type SessionRow = (String, String, String, i64, Option<String>, Option<String>);
+
+fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
 }
 
 fn session_info(
-    (id, workspace, account, started_at, first_message): (String, String, String, i64, Option<String>),
+    (id, workspace, account, started_at, first_message, engagement): SessionRow,
 ) -> Result<SessionInfo, StoreError> {
     Ok(SessionInfo {
         id: SessionId::new(id),
@@ -339,10 +345,11 @@ fn session_info(
         account: serde_json::from_str::<AccountRef>(&account).map_err(json_err)?,
         started_at: timestamp(started_at),
         first_message,
+        engagement: engagement.map(EngagementId::new),
     })
 }
 
-const SESSION_COLUMNS: &str = "id, workspace, account, started_at, first_message";
+const SESSION_COLUMNS: &str = "id, workspace, account, started_at, first_message, engagement_id";
 
 /// A snippet made safe to draw on one line: control characters (newlines included) become
 /// spaces, and runs of whitespace collapse.
@@ -384,11 +391,17 @@ impl Store for SqliteStore {
         let workspace = serde_json::to_string(&new.workspace).map_err(json_err)?;
         let account = serde_json::to_string(&new.account).map_err(json_err)?;
         self.call(move |conn| {
+            if let Some(engagement) = &new.engagement {
+                conn.query_row("SELECT 1 FROM engagements WHERE id = ?1", [engagement.as_str()], |_| Ok(()))
+                    .optional()
+                    .map_err(backend)?
+                    .ok_or_else(|| StoreError::EngagementNotFound(engagement.clone()))?;
+            }
             let id: String = conn
                 .query_row(
-                    "INSERT INTO sessions (id, workspace, account, started_at)
-                     VALUES (lower(hex(randomblob(8))), ?1, ?2, ?3) RETURNING id",
-                    params![workspace, account, millis(new.started_at)],
+                    "INSERT INTO sessions (id, workspace, account, started_at, engagement_id)
+                     VALUES (lower(hex(randomblob(8))), ?1, ?2, ?3, ?4) RETURNING id",
+                    params![workspace, account, millis(new.started_at), new.engagement.as_ref().map(|e| e.as_str())],
                     |row| row.get(0),
                 )
                 .map_err(backend)?;
@@ -398,6 +411,7 @@ impl Store for SqliteStore {
                 account: new.account,
                 started_at: new.started_at,
                 first_message: None,
+                engagement: new.engagement,
             })
         })
         .await

@@ -359,6 +359,7 @@ mod tests {
                 account: AccountRef::new("anthropic", "default"),
                 started_at: Timestamp(0),
                 first_message: None,
+                engagement: None,
             },
             messages: vec![
                 Message::text(Role::User, "fix it", Timestamp(1)),

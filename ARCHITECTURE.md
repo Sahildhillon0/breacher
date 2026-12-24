@@ -428,6 +428,18 @@ removes what was created since; an older checkpoint restores after a newer one; 
   default; `User`, `Auto`, `Plan`, `Policy(String)`, `Ci`), which the audit export records. The
   store conformance suite round-trips it.
 
+### Contract changes made in Stage 18
+- **Engagements (D-206):** `Engagement` (one CTF challenge or authorized bounty target) with its
+  `EngagementKind`, `Target`s, `Scope`, `ToolkitProfile` and `FlagFormat`; `EngagementId` and
+  `ToolId`. The scope is stored only: nothing enforces it before Stage 19 (#21).
+- **`Store`:** `create_engagement`, `load_engagement`, `list_engagements` (newest first) and
+  `update_engagement`, with defaults for a store that keeps none, and
+  `StoreError::EngagementNotFound`. `NewSession.engagement` and `SessionInfo.engagement`
+  (`Option<EngagementId>`, serde default) say which one a session works on, for its whole life; a
+  session for an engagement the store doesn't have is refused. The conformance suite checks both.
+- **`SandboxCapabilities.toolkit: Vec<ToolId>`** (serde default): the offensive tools a backend
+  provides. Every backend's is empty until the toolkit is provisioned (#20).
+
 ### Planned contract changes (§11)
 These aren't in `contracts` yet. Each lands with the stage that needs it, as its own
 `feat(contracts)` commit with conformance tests.

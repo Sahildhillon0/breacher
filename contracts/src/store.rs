@@ -17,6 +17,10 @@ pub struct NewSession {
     pub account: AccountRef,
     /// Start time.
     pub started_at: Timestamp,
+    /// The engagement the session works on (Stage 18, #19); `None` for an ordinary session. It
+    /// must be one the store has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<EngagementId>,
 }
 
 /// Summary of a stored session.
@@ -33,6 +37,10 @@ pub struct SessionInfo {
     /// The text of the session's first [`Role::User`](crate::Role::User) text message, for
     /// session lists. `None` until one is appended; later messages never change it.
     pub first_message: Option<String>,
+    /// The engagement the session was created with, for its whole life; `None` for an ordinary
+    /// session and for every one stored before Stage 18.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<EngagementId>,
 }
 
 /// Input for [`Store::create_engagement`] (Stage 18, #19). Everything an [`Engagement`] holds
@@ -164,7 +172,8 @@ pub struct SearchHit {
 /// * [`Store::usage_of_account`] is that account's row, or one with nothing used.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Creates a session and assigns its id.
+    /// Creates a session and assigns its id. One for an engagement the store doesn't have is
+    /// refused with [`StoreError::EngagementNotFound`], and nothing is stored.
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError>;
 
     /// Loads a full session.

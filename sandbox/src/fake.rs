@@ -332,6 +332,7 @@ impl Sandbox for FakeSandbox {
             checkpoints: true,
             lsp: false,
             services: true,
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL.into_iter().filter(|kind| !kind.is_lsp()).collect(),
         }
     }

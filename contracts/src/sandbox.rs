@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ActionId, CheckpointId, JobId, NetworkAccess, NetworkPolicy, Observation, OpenService, OpenTerminal, SandboxAction,
-    SandboxActionKind, SandboxError, ServiceSpec, TerminalSize, Timestamp, WorkspaceDiff,
+    SandboxActionKind, SandboxError, ServiceSpec, TerminalSize, Timestamp, ToolId, WorkspaceDiff,
 };
 
 /// What a sandbox backend can do.
@@ -37,6 +37,10 @@ pub struct SandboxCapabilities {
     /// stream, run where commands run (a user-added MCP server, D-147).
     #[serde(default)]
     pub services: bool,
+    /// The offensive tools commands can run here (Stage 18, #20). Empty when the backend provides
+    /// none, which says nothing about what happens to be installed.
+    #[serde(default)]
+    pub toolkit: Vec<ToolId>,
     /// Supported action kinds.
     pub actions: Vec<SandboxActionKind>,
 }

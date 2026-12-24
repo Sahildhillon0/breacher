@@ -1428,6 +1428,7 @@ pub(crate) mod tests {
             workspace: workspace(Path::new(r"C:\Work\Site")),
             account: AccountRef::new("a", "b"),
             started_at: breacher_contracts::Timestamp(0),
+            engagement: None,
         };
         let id = store.create_session(started).await.unwrap().id;
         let said =
@@ -1595,6 +1596,7 @@ pub(crate) mod tests {
                 checkpoints: false,
                 lsp: false,
                 services: self.services,
+                toolkit: Vec::new(),
                 actions: vec![],
             }
         }
@@ -2440,7 +2442,12 @@ pub(crate) mod tests {
 
         let store = MemoryStore::default();
         let here = workspace(&std::env::temp_dir().join("breacher-continue-here"));
-        let new = |at| NewSession { workspace: here.clone(), account: scripted().1, started_at: Timestamp(at) };
+        let new = |at| NewSession {
+            workspace: here.clone(),
+            account: scripted().1,
+            started_at: Timestamp(at),
+            engagement: None,
+        };
         let real = store.create_session(new(10)).await.unwrap();
         store.append_message(&real.id, Message::text(Role::User, "fix the build", Timestamp(11))).await.unwrap();
         let empty = store.create_session(new(20)).await.unwrap();
@@ -2464,6 +2471,7 @@ pub(crate) mod tests {
                     workspace: scratch.workspace(),
                     account: scripted().1,
                     started_at: breacher_contracts::Timestamp(0),
+                    engagement: None,
                 })
                 .await
                 .is_ok(),
@@ -2873,6 +2881,7 @@ pub(crate) mod tests {
                 workspace: workspace(here),
                 account: work.clone(),
                 started_at: breacher_contracts::Timestamp(0),
+                engagement: None,
             })
             .await
             .unwrap();

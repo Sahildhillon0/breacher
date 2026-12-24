@@ -48,8 +48,8 @@ use tokio::sync::{mpsc, watch};
 
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, ApprovalMode, ApprovalPort, ApprovedBy, Asking, Brain,
-    BrainEvent, CheckpointId, ChecksOutcome, Content, Context, Decision, Event, EventSink, Intent, JobId, Knowledge,
-    KnowledgeAction, Limits, Message, NetworkAccess, NetworkPolicy, NewSession, Observation, Outcome, Plan,
+    BrainEvent, CheckpointId, ChecksOutcome, Content, Context, Decision, EngagementId, Event, EventSink, Intent, JobId,
+    Knowledge, KnowledgeAction, Limits, Message, NetworkAccess, NetworkPolicy, NewSession, Observation, Outcome, Plan,
     PlanOutcome, PlanVerdict, Primer, ProjectPolicy, RedactionSource, Role, Sandbox, SandboxAction, SandboxError,
     SandboxEvent, SessionId, SessionInfo, SourceId, Store, StoreError, Timestamp, ToolSpec, TurnId, Usage, UsageRecord,
     Verdict, WorkerPlace, Workers, WorkspaceDiff, WorkspaceInfo,
@@ -289,6 +289,9 @@ pub struct ControllerConfig {
     /// Where subagents work (D-199, D-201), when this embedder has places to give them: the
     /// harness does. None: the `spawn_agent` tool is not offered, and a call is refused.
     pub workers: Option<Arc<dyn Workers>>,
+    /// The engagement new sessions belong to (Stage 18, #19), its workers' included. Resuming a
+    /// session replaces it with that session's own.
+    pub engagement: Option<EngagementId>,
 }
 
 impl ControllerConfig {
@@ -317,6 +320,7 @@ impl ControllerConfig {
             diagnostics_wait: DEFAULT_DIAGNOSTICS_WAIT,
             own_sources: Vec::new(),
             workers: None,
+            engagement: None,
         }
     }
 }
@@ -568,6 +572,7 @@ impl Controller {
                 workspace: self.config.workspace.clone(),
                 account: self.config.account.clone(),
                 started_at: self.now(),
+                engagement: self.config.engagement.clone(),
             })
             .await?;
         let primer = self.begin(&info.id).await;
@@ -589,6 +594,7 @@ impl Controller {
     ///   the session was recorded with another account, that it continues with this one.
     pub async fn resume_session(&mut self, id: &SessionId) -> Result<SessionInfo, ControllerError> {
         let record = self.store.load_session(id).await?;
+        self.config.engagement = record.info.engagement.clone();
         let primer = self.begin(&record.info.id).await;
         let mut turns = 0u64;
         let mut turn = TurnId::new("turn-0");

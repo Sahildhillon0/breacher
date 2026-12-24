@@ -272,6 +272,7 @@ mod tests {
                 account: AccountRef::new("scripted", "default"),
                 started_at: Timestamp(1),
                 first_message: None,
+                engagement: None,
             },
             messages: Vec::new(),
             actions: Vec::new(),

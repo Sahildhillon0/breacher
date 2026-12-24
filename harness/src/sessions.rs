@@ -246,6 +246,7 @@ mod tests {
             account: AccountRef::new("anthropic", "default"),
             started_at: Timestamp(at),
             first_message: Some(first.to_string()),
+            engagement: None,
         }
     }
 

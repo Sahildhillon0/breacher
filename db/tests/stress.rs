@@ -36,6 +36,7 @@ async fn a_long_history() {
                 workspace: WorkspaceInfo { name: "demo".into(), root: dir.clone() },
                 account: AccountRef::new("scripted", "default"),
                 started_at: Timestamp(s),
+                engagement: None,
             })
             .await
             .unwrap();
@@ -90,6 +91,7 @@ async fn a_long_usage_history() {
                 workspace: WorkspaceInfo { name: "demo".into(), root: "demo".into() },
                 account: account.clone(),
                 started_at: Timestamp(s),
+                engagement: None,
             })
             .await
             .unwrap();
