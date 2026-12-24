@@ -535,6 +535,8 @@ pub(crate) struct App {
     pub(crate) knowledge: Option<KnowledgeView>,
     /// The MCP servers panel (`/mcp`, D-196), when open.
     pub(crate) mcp_view: Option<McpView>,
+    /// The recommended MCP servers view (`/recommend`, #10/#23).
+    pub(crate) recommend: crate::mcp_recommend::RecommendView,
     /// The worktree review (`ctrl-r`, Stage 13, D-150), when open.
     pub(crate) worktrees: Option<WorktreeView>,
     /// The session's sources as one set: the panel turns sources off here, and the
@@ -653,6 +655,7 @@ impl App {
             policy: PolicyView::default(),
             knowledge: None,
             mcp_view: None,
+            recommend: crate::mcp_recommend::RecommendView::default(),
             worktrees: None,
             knowledge_sources: None,
             knowledge_details: std::collections::HashMap::new(),
@@ -769,6 +772,7 @@ impl App {
             || self.policy.open
             || self.knowledge.is_some()
             || self.mcp_view.is_some()
+            || self.recommend.open
             || self.worktrees.is_some()
             || self.undo.is_some()
             || self.setup.is_some()
@@ -1860,6 +1864,9 @@ impl App {
         if self.mcp_view.is_some() {
             return self.mcp_key(key);
         }
+        if self.recommend.open {
+            return self.recommend_key(key);
+        }
         if self.worktrees.is_some() {
             return self.worktrees_key(key);
         }
@@ -2486,6 +2493,39 @@ impl App {
         Vec::new()
     }
 
+    /// The recommended-MCP view's keys (`/recommend`, #10/#23): esc closes, arrows choose, `e` enables
+    /// the highlighted server, and `a` enables ALL of them (the user's explicit "turn everything on",
+    /// which includes the command-execution servers). Enabling appends `[mcp.<name>]` blocks to the
+    /// user's config.toml, skipping any already there; keys are never written, only named.
+    fn recommend_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.recommend.open = false,
+            KeyCode::Down => self.recommend.move_by(1),
+            KeyCode::Up => self.recommend.move_by(-1),
+            KeyCode::Char('e') => self.recommend_enable(false),
+            KeyCode::Char('a') => self.recommend_enable(true),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Enables the highlighted recommended server, or all of them, by appending to the config file.
+    fn recommend_enable(&mut self, all: bool) {
+        let Some(path) = crate::paths::config_file() else {
+            self.recommend.note = Some("Couldn't find the config directory to write config.toml.".into());
+            return;
+        };
+        let chosen: Vec<&'static crate::mcp_recommend::Recommended> = if all {
+            crate::mcp_recommend::recommended().iter().collect()
+        } else {
+            vec![self.recommend.selected_server()]
+        };
+        match crate::mcp_recommend::enable_in_config(&path, &chosen) {
+            Ok(result) => self.recommend.note = Some(result.summary()),
+            Err(why) => self.recommend.note = Some(format!("Couldn't write {}: {why}", path.display())),
+        }
+    }
+
     /// The web exchanges the sandbox's intercepting proxy captured arrived (`/targets`, #22), or
     /// why they couldn't be read. URLs are secret-scrubbed before they are stored.
     pub(crate) fn intercepted(&mut self, result: Result<Vec<breacher_contracts::HttpExchange>, String>) {
@@ -2688,6 +2728,10 @@ impl App {
             }
             "mcp" => {
                 self.open_mcp();
+                return Some(Vec::new());
+            }
+            "recommend" | "mcp-recommend" => {
+                self.recommend.open();
                 return Some(Vec::new());
             }
             "terminal" => return Some(self.toggle_terminal()),
@@ -5153,6 +5197,24 @@ pub(crate) mod tests {
         assert!(app.tools.open);
         assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
         assert!(!app.tools.open);
+    }
+
+    #[test]
+    fn slash_recommend_opens_the_view_moves_and_esc_closes_it() {
+        let mut app = App::new(false);
+        type_text(&mut app, "/recommend");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.recommend.open, "the view opens");
+        let first = app.recommend.selected_server().name;
+        assert!(app.handle_key(key(KeyCode::Down)).is_empty());
+        assert_ne!(app.recommend.selected_server().name, first, "arrows move the highlight");
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.recommend.open, "esc closes the view");
+        // The alias opens it too.
+        type_text(&mut app, "/mcp-recommend");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.recommend.open);
+        app.recommend.open = false;
     }
 
     #[test]

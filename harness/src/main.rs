@@ -20,6 +20,7 @@ mod engage_view;
 mod git;
 mod knowledge_view;
 mod logging;
+mod mcp_recommend;
 mod mcp_view;
 mod network;
 mod notify;
