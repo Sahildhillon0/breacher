@@ -509,6 +509,8 @@ async fn begin(
         Some(mut services) => {
             services.engagement.clone_from(&engagement);
             tab.app.engagement = engagement;
+            // Confine the sandbox's network to the engagement's scope (#21); the proxy enforces it.
+            place.sandbox.set_scope(tab.app.engagement.as_ref().and_then(crate::engage_view::enforced_scope));
             if resume.is_some() {
                 // Known before the controller says so: no other tab may resume it meanwhile.
                 tab.app.session = resume.clone();
@@ -1156,6 +1158,8 @@ async fn replace_session(
         Some(mut services) => {
             services.engagement.clone_from(&engagement);
             tab.app.engagement = engagement;
+            // Confine the sandbox's network to the engagement's scope (#21); the proxy enforces it.
+            place.sandbox.set_scope(tab.app.engagement.as_ref().and_then(crate::engage_view::enforced_scope));
             // Known before the controller says so: no other tab may resume it meanwhile.
             tab.app.session.clone_from(&resume);
             tab.session = Some(start_session(

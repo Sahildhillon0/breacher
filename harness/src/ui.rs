@@ -143,6 +143,7 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
     draw_accounts(frame, app, theme, body);
     draw_profile(frame, app, theme, body);
     draw_network(frame, app, theme, body);
+    draw_scope(frame, app, theme, body);
     draw_policy(frame, app, theme, body);
     draw_knowledge(frame, app, theme, body);
     draw_mcp(frame, app, theme, body);
@@ -208,6 +209,9 @@ fn status_line(app: &App, theme: Theme) -> Line<'static> {
             }
         };
         part(&mut spans, network::status(&caps.network, caps.isolated), style);
+    }
+    if let Some(text) = crate::scope_view::status(app.engagement.as_ref()) {
+        part(&mut spans, text, theme.accent());
     }
     if let Some((text, tone)) = app.policy.status() {
         part(&mut spans, text, tone_style(tone, theme));
@@ -1019,6 +1023,8 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         "1 off · 2 allow · 3 open · ↑/↓ choose · space preset on/off · a add host · r add the hosts the project asks for · d remove · esc close".to_string()
     } else if app.network.open {
         "1 off · 2 allow · 3 open · ↑/↓ choose · space preset on/off · a add host · d remove · esc close".to_string()
+    } else if app.scope.open {
+        "pgup/pgdn scroll · esc close (read-only)".to_string()
     } else if app.policy.open && app.policy.pending.is_some() {
         "y accept the change · n keep the policy in force · ↑/↓ pgup/pgdn scroll · esc close".to_string()
     } else if app.policy.open && app.checks.as_ref().is_some_and(|(_, confirmed)| !confirmed) {
@@ -1094,6 +1100,7 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         || app.sessions.is_some()
         || app.engage.is_some()
         || app.network.open
+        || app.scope.open
         || app.policy.open
         || app.plan.is_some()
         || app.undo.is_some()
@@ -2284,6 +2291,77 @@ fn draw_network(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
         seen: Some(selected..selected + 1),
     };
     draw_panel(frame, over, theme, panel);
+}
+
+/// The scope view (`/scope`, #21), over the panes: the current engagement's rules of engagement,
+/// read-only. Tightening and enforcement live elsewhere; this only surfaces what is set. Every
+/// string is the user's own (titles, hosts, the note): all go through `safe::line`.
+fn draw_scope(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
+    if !app.scope.open {
+        return;
+    }
+    let width = 110;
+    let inner = usize::from(width.min(over.width).saturating_sub(2)).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    match app.engagement.as_ref() {
+        None => {
+            lines.push(Line::styled("No engagement — no scope.", Style::new().add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled(
+                "Set one up with /engage to work on a CTF challenge or a bug-bounty target.",
+                theme.dim(),
+            ));
+        }
+        Some(engagement) => {
+            let scope = &engagement.scope;
+            lines.push(Line::from(vec![
+                Span::styled("Engagement  ", theme.dim()),
+                Span::raw(safe::line(&engagement.title)),
+                Span::styled(
+                    format!("  {}", safe::line(&crate::engage_view::kind_text(&engagement.kind))),
+                    theme.dim(),
+                ),
+            ]));
+            lines.push(Line::default());
+            let mut group = |title: &str, rules: &[breacher_contracts::ScopeRule], empty: &str| {
+                lines.push(Line::styled(title.to_string(), theme.dim().add_modifier(Modifier::BOLD)));
+                if rules.is_empty() {
+                    lines.push(Line::styled(format!("  {empty}"), theme.dim()));
+                } else {
+                    for rule in rules {
+                        lines.push(Line::raw(format!("  • {}", safe::line(&crate::engage_view::rule_text(rule)))));
+                    }
+                }
+                lines.push(Line::default());
+            };
+            group("In scope", &scope.in_scope, "nothing in scope");
+            group("Out of scope (wins over in scope)", &scope.out_of_scope, "nothing excluded");
+            let rate = match scope.rate_limit {
+                Some(rate) => format!("{rate} requests/s"),
+                None => "none set".into(),
+            };
+            lines.push(Line::from(vec![Span::styled("Rate limit  ", theme.dim()), Span::raw(rate)]));
+            if let Some(note) = &scope.roe_note {
+                lines.push(Line::default());
+                lines.push(Line::styled("Rules of engagement", theme.dim().add_modifier(Modifier::BOLD)));
+                lines.extend(wrap(&safe::line(note), inner).into_iter().map(Line::raw));
+            }
+        }
+    }
+    let foot = wrap("Read-only. Breacher tells the agent the scope but does not enforce it yet.", inner)
+        .into_iter()
+        .map(|row| Line::styled(row, theme.pending()))
+        .collect();
+    let panel = Panel {
+        title: " Scope ",
+        border: theme.accent(),
+        width,
+        height: Height::Middle,
+        body: lines,
+        foot,
+        scroll: Some(app.scope.scroll),
+        seen: None,
+    };
+    app.scope.scroll = draw_panel(frame, over, theme, panel);
 }
 
 /// The policy view (`ctrl+p`, #5), over the panes: the rules in force and where each came
