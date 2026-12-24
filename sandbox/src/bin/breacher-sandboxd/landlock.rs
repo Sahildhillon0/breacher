@@ -13,6 +13,9 @@ const PROXY_DIR: &str = "/run/breacher";
 const ABI: ABI = ABI::V9;
 /// System paths: read and execute.
 const SYSTEM: [&str; 8] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/.breacher"];
+/// The offensive-toolkit bundle, when one is mounted (Stage 18, #20): read and execute, never
+/// write. Matches `crate::toolkit::INSIDE`; missing when no bundle is mounted, and then skipped.
+const TOOLKIT: &str = "/opt/breacher-toolkit";
 /// Device nodes commands read and write.
 const DEVICES: [&str; 6] = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"];
 /// Full access.
@@ -48,6 +51,7 @@ fn restrict(pty: bool) -> Result<RulesetStatus, RulesetError> {
     let mut created = Ruleset::default().handle_access(AccessFs::from_all(ABI))?.create()?;
     created = created.add_rules(path_beneath_rules(SYSTEM, AccessFs::from_read(ABI)))?;
     created = created.add_rules(path_beneath_rules(["/proc"], AccessFs::from_read(ABI)))?;
+    created = created.add_rules(path_beneath_rules([TOOLKIT], AccessFs::from_read(ABI)))?;
     if pty {
         created = created.add_rules(path_beneath_rules(["/dev"], AccessFs::from_read(ABI)))?;
         let terminal: BitFlags<AccessFs> = AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::IoctlDev;
