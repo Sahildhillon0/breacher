@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"a1","name":"exec","args":{"command":"ls"}},"thoughtSignature":"U0lHLUZJUlNU"},{"functionCall":{"id":"a2","name":"exec","args":{"command":"pwd"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":812,"candidatesTokenCount":21,"thoughtsTokenCount":140,"totalTokenCount":973}}
+

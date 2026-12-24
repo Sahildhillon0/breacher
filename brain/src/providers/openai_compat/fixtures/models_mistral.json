@@ -1,0 +1,1 @@
+{"object": "list", "data": [{"id": "mistral-large-latest", "capabilities": {"completion_chat": true, "function_calling": true}}, {"id": "mistral-embed", "capabilities": {"completion_chat": false, "function_calling": false}}]}

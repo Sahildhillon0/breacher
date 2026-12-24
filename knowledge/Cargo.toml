@@ -1,0 +1,28 @@
+[package]
+name = "breacher-knowledge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+futures = { workspace = true }
+breacher-contracts = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "process", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# Ending an MCP server with everything it started: a process group is killed, which std cannot do.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+
+[dev-dependencies]
+breacher-contracts = { workspace = true, features = ["conformance"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }

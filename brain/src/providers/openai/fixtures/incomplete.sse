@@ -1,0 +1,12 @@
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_cut","summary":[],"encrypted_content":"ENC-CUT"}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"A long"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"exec","arguments":"{\"command\":"}}
+
+event: response.incomplete
+data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":1000},"output_tokens":300,"output_tokens_details":{"reasoning_tokens":250},"total_tokens":1500}}}
+

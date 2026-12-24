@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"A long answer that"}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"x","name":"exec","args":{"command":"ls"}}}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":812,"candidatesTokenCount":21,"thoughtsTokenCount":140,"totalTokenCount":973}}
+

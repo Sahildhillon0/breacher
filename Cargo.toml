@@ -1,0 +1,71 @@
+[workspace]
+resolver = "3"
+members = [
+    "contracts",
+    "brain",
+    "controller",
+    "sandbox",
+    "db",
+    "knowledge",
+    "accounts",
+    "harness",
+]
+exclude = ["vendor/vt100"]
+
+[workspace.package]
+version = "0.2.3"
+edition = "2024"
+rust-version = "1.85"
+repository = "https://github.com/your-org/breacher"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+breacher-accounts = { path = "accounts" }
+breacher-brain = { path = "brain" }
+breacher-contracts = { path = "contracts" }
+breacher-controller = { path = "controller" }
+breacher-db = { path = "db" }
+breacher-knowledge = { path = "knowledge" }
+breacher-sandbox = { path = "sandbox" }
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+# The OS advisory file lock that serialises account changes across Breacher instances (D-088).
+fd-lock = "4.0.4"
+crossterm = { version = "0.28", features = ["event-stream"] }
+futures = "0.3"
+futures-core = "0.3"
+getrandom = "0.2"
+hmac = "0.12"
+keyring = "3.6"
+ratatui = "0.29"
+ring = "0.17"
+# rustls on `ring` with the OS trust store: no OpenSSL, no aws-lc (no C toolchain on Windows).
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-native-roots", "stream", "http2", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+similar = "2"
+serde_json = "1"
+thiserror = "2"
+# Policy files (#5): the `breacher-policy` block of AGENTS.md and the user's policy.toml.
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+zeroize = "1"
+
+# The `ctrl+t` terminal's emulator with fixes for output or a resize that ended Breacher, and what
+# TERM=xterm-256color promises (vendor/vt100/README.md, D-067).
+[patch.crates-io]
+vt100 = { path = "vendor/vt100" }
+
+[workspace.lints.rust]
+# `deny`, not `forbid`, only so the Windows sandbox's Win32 calls can be allowed in the one
+# module that makes them (`sandbox/src/windows/container.rs`, D-174); everywhere else it's an error.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

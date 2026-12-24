@@ -1,0 +1,142 @@
+name: Breacher CI
+description: Run a budgeted sandbox task on a trusted Linux checkout and propose its patch.
+inputs:
+  task:
+    description: Literal task text from a trusted maintainer
+    required: true
+  steps:
+    description: Maximum think steps
+    required: true
+  tokens:
+    description: Optional session token limit
+    required: false
+  minutes:
+    description: Optional session time limit in minutes
+    required: false
+  cost-usd:
+    description: Optional session cost limit in USD
+    required: false
+  anthropic-key:
+    description: Anthropic API key from a workflow secret
+    required: false
+  gemini-key:
+    description: Gemini API key from a workflow secret
+    required: false
+  openai-key:
+    description: OpenAI API key from a workflow secret
+    required: false
+  mistral-key:
+    description: Mistral API key from a workflow secret
+    required: false
+  groq-key:
+    description: Groq API key from a workflow secret
+    required: false
+  model:
+    description: BREACHER_MODEL (required except for Anthropic)
+    required: false
+  token:
+    description: Workflow token with contents and pull-requests write
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Refuse fork PRs, pull_request_target and untrusted checkouts
+      id: guard
+      shell: bash
+      env:
+        BASE: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        case "$GITHUB_EVENT_NAME" in
+          pull_request|pull_request_target)
+            echo "::error::No PR checkouts, including fork heads, may run Breacher with secrets"; exit 1 ;;
+          workflow_dispatch) ;;
+          *) echo "::error::Only trusted manual dispatches are allowed"; exit 1 ;;
+        esac
+        [[ "$RUNNER_OS" == Linux && "$GITHUB_REF" == "refs/heads/$BASE" &&
+           "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || {
+          echo "::error::Expected Linux and the dispatched default branch SHA"; exit 1;
+        }
+        state=$(git status --porcelain --ignored)
+        [[ -z "$state" ]] || { echo "::error::Expected a fresh checkout"; exit 1; }
+        dir=$(mktemp -d "$RUNNER_TEMP/breacher.XXXXXXXX")
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+    - name: Build trusted Breacher and sandbox daemon outside the checkout
+      shell: bash
+      env:
+        DIR: ${{ steps.guard.outputs.dir }}
+      run: |
+        set -euo pipefail
+        command -v bwrap
+        command -v gh
+        cd "$GITHUB_ACTION_PATH"
+        cargo build --locked --target-dir "$DIR/build" --bin breacher --bin breacher-sandboxd
+    - name: Run with file edits enabled and no shell approvals
+      id: agent
+      shell: bash
+      env:
+        DIR: ${{ steps.guard.outputs.dir }}
+        TASK: ${{ inputs.task }}
+        STEPS: ${{ inputs.steps }}
+        TOKENS: ${{ inputs.tokens }}
+        MINUTES: ${{ inputs.minutes }}
+        COST: ${{ inputs.cost-usd }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-key }}
+        GEMINI_API_KEY: ${{ inputs.gemini-key }}
+        OPENAI_API_KEY: ${{ inputs.openai-key }}
+        MISTRAL_API_KEY: ${{ inputs.mistral-key }}
+        GROQ_API_KEY: ${{ inputs.groq-key }}
+        BREACHER_MODEL: ${{ inputs.model }}
+      run: |
+        set -euo pipefail
+        : "${TASK:?Missing task}"
+        [[ "$STEPS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Expected positive steps"; exit 2; }
+        args=(--steps "$STEPS")
+        if [[ -n "$TOKENS" ]]; then args+=(--tokens "$TOKENS"); fi
+        if [[ -n "$MINUTES" ]]; then args+=(--minutes "$MINUTES"); fi
+        if [[ -n "$COST" ]]; then args+=(--cost-usd "$COST"); fi
+        printf '%s' "$TASK" > "$DIR/task"
+        code=0
+        "$DIR/build/debug/breacher" run --ci --allow-edits --task "$DIR/task" "${args[@]}" \
+          --output "$DIR/out" --events "$DIR/out/events.jsonl" || code=$?
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        exit "$code"
+    - name: Verify and summarize completed sessions
+      if: ${{ !cancelled() && steps.agent.outputs.code != '' }}
+      shell: bash
+      env:
+        DIR: ${{ steps.guard.outputs.dir }}
+      run: |
+        set -euo pipefail
+        "$DIR/build/debug/breacher" --verify "$DIR/out/audit.jsonl"
+        cat "$DIR/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+    - name: Preserve the audit even at a budget stop
+      id: audit
+      if: ${{ !cancelled() && steps.agent.outputs.code != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: breacher-audit-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.guard.outputs.dir }}/out/audit.jsonl
+        if-no-files-found: error
+    - name: Publish only a successful nonempty patch
+      if: ${{ success() && steps.agent.outputs.code == '0' }}
+      shell: bash
+      env:
+        DIR: ${{ steps.guard.outputs.dir }}
+        GH_TOKEN: ${{ inputs.token }}
+        AUDIT_URL: ${{ steps.audit.outputs.artifact-url }}
+        BASE: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        : "${GH_TOKEN:?Missing workflow token}" "${AUDIT_URL:?Missing audit URL}"
+        [[ -s "$DIR/out/changes.patch" ]] || { echo "No changes; no PR."; exit 0; }
+        branch="breacher/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        git switch -c "$branch"
+        git apply --cached "$DIR/out/changes.patch"
+        git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+          commit -m 'chore: apply sandboxed Breacher task'
+        git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+          push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch"
+        pr=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$branch" \
+          --title "Breacher task $GITHUB_RUN_ID" --body "[Download the verified audit log]($AUDIT_URL)")
+        gh pr comment "$pr" --body-file "$DIR/out/summary.md"

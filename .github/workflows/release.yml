@@ -1,0 +1,327 @@
+name: Release
+
+# A `v*` tag builds every platform's archive and publishes a GitHub Release with them and their
+# checksums, then updates the Homebrew tap, the Scoop bucket and winget (D-187). Each package
+# manager step is skipped, with a notice, until its token secret is set.
+#
+# A pull request that changes the release's files runs the same builds and packaging as a dry
+# run: nothing is published. Only the `release` job can write to the repository; every action is
+# pinned to a commit, and no checkout keeps its token.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - scripts/install.sh
+      - scripts/install.ps1
+      - scripts/build-static-daemon.sh
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing v* tag whose release is still a draft (a published one is never rebuilt)"
+        required: true
+
+permissions:
+  contents: read
+
+# One run per tag at a time: a tag push and a manual run can't race on one release.
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  # Set on a pull request: build and package, publish nothing.
+  DRY_RUN: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      ref: ${{ steps.check.outputs.ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || env.TAG }}
+          persist-credentials: false
+      - id: check
+        name: The tag matches the workspace version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [ "$DRY_RUN" = true ]; then
+            echo "dry run of $version"
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            if [ "v$version" != "$TAG" ]; then
+              echo "::error::the tag is $TAG but Cargo.toml says $version"
+              exit 1
+            fi
+            echo "ref=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Linux: breacher, the bubblewrap daemon, and the static daemon (the container route's, and the
+  # one macOS and Windows archives carry for the engine's VM). Built on 22.04 so the dynamic
+  # binaries run on glibc 2.35 and later.
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - name: Build
+        run: |
+          cargo build --release --locked -p breacher-harness --bin breacher -p breacher-sandbox --bin breacher-sandboxd
+          ./scripts/build-static-daemon.sh
+      - name: Package
+        run: |
+          name="breacher-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp target/release/breacher target/release/breacher-sandboxd target/static/breacher-sandboxd-static \
+             README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          cp target/static/breacher-sandboxd-static "dist/breacher-sandboxd-static-${{ matrix.target }}"
+          "dist/$name/breacher" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/breacher-sandboxd-static-*
+
+  # macOS: breacher (both CPUs built on the Apple silicon runner), and the static Linux daemon for
+  # the engine's VM (arm64 on Apple silicon, x86_64 on Intel), so the container route works
+  # without building anything (D-180).
+  macos:
+    needs: [version, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            daemon: aarch64-unknown-linux-gnu
+          - target: x86_64-apple-darwin
+            daemon: x86_64-unknown-linux-gnu
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-${{ matrix.daemon }}
+          path: linux
+      - name: Build
+        run: cargo build --release --locked -p breacher-harness --bin breacher --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          name="breacher-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/breacher" README.md LICENSE "dist/$name/"
+          cp "linux/breacher-sandboxd-static-${{ matrix.daemon }}" "dist/$name/breacher-sandboxd-static"
+          chmod +x "dist/$name/breacher-sandboxd-static"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  # Windows: breacher.exe with the C runtime linked in (no VC++ redistributable needed), and the
+  # x86_64 static Linux daemon for Docker Desktop or Podman.
+  windows:
+    needs: [version, linux]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-x86_64-unknown-linux-gnu
+          path: linux
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p breacher-harness --bin breacher
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "breacher-${{ needs.version.outputs.version }}-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/breacher.exe, README.md, LICENSE "dist/$name/"
+          Copy-Item linux/breacher-sandboxd-static-x86_64-unknown-linux-gnu "dist/$name/breacher-sandboxd-static"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          # The C runtime is linked in: nothing beyond Windows itself is imported.
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dist/$name/breacher.exe"))
+          if ([Text.Encoding]::ASCII.GetString($bytes) -match 'VCRUNTIME140') { throw "breacher.exe still needs the VC++ runtime" }
+          & "dist/$name/breacher.exe" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: dist/*.zip
+
+  # Checksums, manifests and notes: rendered on every run, published only for a tag.
+  release:
+    needs: [version, linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums and manifests
+        env:
+          WITH_HOMEBREW: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+          WITH_SCOOP: ${{ secrets.SCOOP_BUCKET_TOKEN != '' }}
+          WITH_WINGET: ${{ secrets.WINGET_TOKEN != '' }}
+        run: |
+          mkdir -p upload
+          cp artifacts/*.tar.gz artifacts/*.zip upload/
+          cp scripts/install.sh scripts/install.ps1 upload/
+          (cd upload && sha256sum breacher-* > SHA256SUMS)
+          cat upload/SHA256SUMS
+          ./packaging/render.sh "${{ needs.version.outputs.version }}" upload/SHA256SUMS packaging-out
+          cp packaging-out/breacher.json upload/breacher.scoop.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packaging
+          path: |
+            packaging-out
+            upload/SHA256SUMS
+      - name: Publish the release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A published release is never rebuilt: its binaries and hashes would change under the
+          # people who installed it, and winget would get a second pull request.
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG is already published; bump the version instead"
+              exit 1
+            fi
+            gh release upload "$TAG" upload/* --clobber
+          else
+            gh release create "$TAG" upload/* --draft --verify-tag --title "Breacher $TAG" \
+              --notes-file packaging-out/notes.md
+          fi
+          # Public only once every file is up.
+          gh release edit "$TAG" --draft=false --latest
+
+  homebrew:
+    needs: [version, release]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packaging
+          path: packaging
+      - name: Update the tap
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN isn't set: the tap wasn't updated (breacher.rb is in the packaging artifact)"
+            exit 0
+          fi
+          git clone "https://x-access-token:$TOKEN@github.com/${{ github.repository_owner }}/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp packaging/packaging-out/breacher.rb tap/Formula/breacher.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/breacher.rb
+          git commit -m "breacher ${{ needs.version.outputs.version }}" || exit 0
+          git push
+
+  scoop:
+    needs: [version, release]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packaging
+          path: packaging
+      - name: Update the bucket
+        env:
+          TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::SCOOP_BUCKET_TOKEN isn't set: the bucket wasn't updated (breacher.scoop.json is on the release)"
+            exit 0
+          fi
+          git clone "https://x-access-token:$TOKEN@github.com/${{ github.repository_owner }}/scoop-bucket.git" bucket
+          mkdir -p bucket/bucket
+          cp packaging/packaging-out/breacher.json bucket/bucket/breacher.json
+          cd bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/breacher.json
+          git commit -m "breacher ${{ needs.version.outputs.version }}" || exit 0
+          git push
+
+  # winget takes a pull request to microsoft/winget-pkgs; wingetcreate opens it from the
+  # manifests rendered above, with a token that can fork that repository. wingetcreate is a
+  # fixed release, checked against its SHA-256 before it runs with the token.
+  winget:
+    needs: [version, release]
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packaging
+          path: packaging
+      - name: Submit to winget
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGETCREATE_URL: https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          WINGETCREATE_SHA256: 63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413 # Microsoft-signed, checked
+        run: |
+          if (-not $env:TOKEN) {
+            Write-Output "::notice::WINGET_TOKEN isn't set: nothing was submitted to winget (the manifests are in the packaging artifact)"
+            exit 0
+          }
+          Invoke-WebRequest $env:WINGETCREATE_URL -OutFile wingetcreate.exe
+          $got = (Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash
+          if ($got -ne $env:WINGETCREATE_SHA256) { throw "wingetcreate.exe isn't the release it should be ($got)" }
+          ./wingetcreate.exe submit --token $env:TOKEN packaging/packaging-out/winget

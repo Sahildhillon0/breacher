@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # The real sandbox's tests need bubblewrap and unprivileged user namespaces, which Ubuntu
+      # restricts through AppArmor by default.
+      - name: Allow the sandbox tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo test --workspace --all-features
+
+  # The release's scripts, without a release (D-187): they parse, and the package manifests
+  # render from a SHA256SUMS (and refuse one that misses an archive).
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh -n scripts/install.sh
+      - run: pwsh -NoProfile -Command '$null = [scriptblock]::Create((Get-Content -Raw scripts/install.ps1))'
+      - name: Render the manifests
+        run: |
+          i=0
+          for t in aarch64-apple-darwin.tar.gz x86_64-apple-darwin.tar.gz aarch64-unknown-linux-gnu.tar.gz \
+                   x86_64-unknown-linux-gnu.tar.gz x86_64-pc-windows-msvc.zip; do
+            i=$((i + 1)); printf '%064d  breacher-0.0.1-%s\n' "$i" "$t" >> sums
+          done
+          ./packaging/render.sh 0.0.1 sums out
+          python3 -c 'import json; json.load(open("out/breacher.json"))'
+          ruby -c out/breacher.rb
+          head -n 4 sums > partial
+          if ./packaging/render.sh 0.0.1 partial out2; then echo "a missing checksum must fail"; exit 1; fi
+
+  check-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./scripts/check-deps.sh
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-features

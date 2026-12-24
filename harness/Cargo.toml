@@ -1,0 +1,54 @@
+[package]
+name = "breacher-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+crossterm = { workspace = true }
+futures = { workspace = true }
+breacher-accounts = { workspace = true }
+breacher-brain = { workspace = true }
+breacher-contracts = { workspace = true }
+breacher-controller = { workspace = true }
+breacher-db = { workspace = true }
+breacher-knowledge = { workspace = true }
+breacher-sandbox = { workspace = true }
+ratatui = { workspace = true }
+# The update check and `breacher update` (D-189): GitHub's releases API and the release's files.
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net", "signal", "io-util"] }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-subscriber = { workspace = true }
+# The terminal pane's emulator: the shell's output becomes a grid of cells (D-066).
+vt100 = "0.15"
+zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The background service's pipe name and token (D-184).
+getrandom = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The background service's lock (`flock`): released by the kernel when the service dies.
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
+[dev-dependencies]
+breacher-contracts = { workspace = true, features = ["conformance"] }
+breacher-brain = { workspace = true, features = ["replay"] }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "breacher"
+path = "src/main.rs"

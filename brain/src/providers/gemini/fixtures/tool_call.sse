@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Let me look."}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"8f2b1a3c","name":"read_file","args":{"path":"src/main.rs"}},"thoughtSignature":"U0lHLUNBTEw="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":812,"candidatesTokenCount":21,"thoughtsTokenCount":140,"totalTokenCount":973}}
+

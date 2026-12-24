@@ -1,0 +1,39 @@
+[package]
+name = "breacher-accounts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = { workspace = true }
+fd-lock = { workspace = true }
+breacher-contracts = { workspace = true }
+reqwest = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "time", "io-util", "sync", "process"] }
+zeroize = { workspace = true }
+
+# The OS keychain, one native backend per OS. Linux uses the pure-Rust Secret Service client
+# (zbus + RustCrypto) on its own executor: no libdbus, no OpenSSL, no tokio reactor needed.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[dev-dependencies]
+breacher-contracts = { workspace = true, features = ["conformance"] }
+tokio = { workspace = true }

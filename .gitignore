@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite
+.DS_Store
+# A local checkout of opencode, kept for reference, and Vercel's local state.
+.opencode-ref/
+site/.vercel/

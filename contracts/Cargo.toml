@@ -1,0 +1,31 @@
+[package]
+name = "breacher-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+conformance = ["dep:futures"]
+
+[dependencies]
+async-trait = { workspace = true }
+futures-core = { workspace = true }
+futures = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+futures = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "conformance"
+required-features = ["conformance"]
