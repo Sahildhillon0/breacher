@@ -12,7 +12,7 @@ set -euo pipefail
 version="$1"
 sums="$2"
 out="$3"
-repo="Sahildhillon0/breacher-harness"
+repo="Sahildhillon0/breacher"
 base="https://github.com/$repo/releases/download/v$version"
 mkdir -p "$out/winget"
 

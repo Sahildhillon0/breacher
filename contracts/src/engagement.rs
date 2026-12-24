@@ -192,7 +192,9 @@ impl ScopeRule {
         host_matches(&self.host, host)
             && self.ports.as_ref().is_none_or(|ports| ports.contains(&port))
             && match (&self.path_prefix, path) {
-                (Some(prefix), Some(p)) => p.starts_with(prefix.as_str()),
+                // A `..` segment could normalise past the prefix on the server, so a path that has
+                // one never matches a path-limited rule (it falls out of scope rather than in).
+                (Some(prefix), Some(p)) => !has_dotdot(p) && p.starts_with(prefix.as_str()),
                 (Some(_), None) => false,
                 (None, _) => true,
             }
@@ -201,6 +203,11 @@ impl ScopeRule {
 
 /// Matches a host against a rule's host pattern: a single leading `*.` wildcard (`*.acme.com`
 /// covers `acme.com` and any subdomain), otherwise exact. Case is ignored.
+/// Whether a URL path has a `..` segment, which a server might normalise past a scope prefix.
+fn has_dotdot(path: &str) -> bool {
+    path.split(['/', '\\']).any(|segment| segment == "..")
+}
+
 fn host_matches(pattern: &str, host: &str) -> bool {
     let pattern = pattern.to_ascii_lowercase();
     let host = host.to_ascii_lowercase();
@@ -294,6 +301,13 @@ mod scope_tests {
         assert!(web.matches("acme.com", 443, Some("/api/users")));
         assert!(!web.matches("acme.com", 443, Some("/admin")));
         assert!(!web.matches("acme.com", 443, None), "a path rule doesn't cover a raw TCP target");
+    }
+
+    #[test]
+    fn a_path_with_dotdot_does_not_match_a_path_prefix_rule() {
+        let web = ScopeRule { host: "acme.com".into(), ports: None, path_prefix: Some("/api/".into()) };
+        assert!(web.matches("acme.com", 443, Some("/api/users")));
+        assert!(!web.matches("acme.com", 443, Some("/api/../admin")), "a traversal path must not match in scope");
     }
 
     #[test]

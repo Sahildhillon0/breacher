@@ -538,11 +538,20 @@ async fn open_target_tubes(app: &mut App, sandbox: &Arc<dyn Sandbox>) {
     app.targets.tubes.clear();
     app.targets.socks_port = sandbox.socks_port();
     let Some(engagement) = app.engagement.as_ref() else { return };
+    // Only open tubes to in-scope targets (#22): use the same scope the sandbox enforces
+    // (a CTF's is built from its targets, a bounty's is its authored scope).
+    let scope = crate::engage_view::enforced_scope(engagement);
     let remotes: Vec<TubeTarget> = engagement
         .targets
         .iter()
         .filter_map(|target| match &target.kind {
-            TargetKind::Remote { host, port, tls } => Some(TubeTarget { host: host.clone(), port: *port, tls: *tls }),
+            TargetKind::Remote { host, port, tls }
+                if scope
+                    .as_ref()
+                    .is_none_or(|s| s.decide(host, *port, None) == breacher_contracts::ScopeDecision::InScope) =>
+            {
+                Some(TubeTarget { host: host.clone(), port: *port, tls: *tls })
+            }
             _ => None,
         })
         .collect();
@@ -1130,10 +1139,17 @@ async fn capture_poc(
     engagement: breacher_contracts::EngagementId,
 ) -> Result<String, String> {
     let mut recent = sandbox.intercepted().await.map_err(|err| err.to_string())?;
-    // Scrub the user's own secrets from the captured URLs before they are stored or shown.
+    // Scrub the user's own secrets from the captured exchanges — URL, header values and bodies —
+    // before any of it is stored in the evidence db or shown.
     if let Some(scrubber) = scrubber.as_ref() {
+        let scrub_bytes = |bytes: &[u8]| scrubber.scrub(&String::from_utf8_lossy(bytes)).text.into_bytes();
         for exchange in &mut recent {
             exchange.url = scrubber.scrub(&exchange.url).text;
+            for (_, value) in exchange.request_headers.iter_mut().chain(exchange.response_headers.iter_mut()) {
+                *value = scrubber.scrub(value).text;
+            }
+            exchange.request_body = scrub_bytes(&exchange.request_body);
+            exchange.response_body = scrub_bytes(&exchange.response_body);
         }
     }
     let Some(mut poc) = crate::evidence_view::build_poc(&recent) else {

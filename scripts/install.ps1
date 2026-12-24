@@ -1,9 +1,9 @@
 # Installs Breacher on Windows from its GitHub release (D-187):
-#   irm https://github.com/Sahildhillon0/breacher-harness/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/Sahildhillon0/breacher/releases/latest/download/install.ps1 | iex
 # Downloads the x64 zip, checks it against the release's SHA256SUMS, puts breacher.exe (and the
 # container's static daemon) in %LOCALAPPDATA%\Programs\breacher, or $env:BREACHER_INSTALL_DIR, and adds
 # that folder to your user PATH. $env:BREACHER_VERSION picks a release (e.g. 0.1.0); the latest by
-# default. $env:BREACHER_RELEASES_URL replaces https://github.com/Sahildhillon0/breacher-harness/releases
+# default. $env:BREACHER_RELEASES_URL replaces https://github.com/Sahildhillon0/breacher/releases
 # (a mirror, or a test server; it then needs BREACHER_VERSION). $env:BREACHER_NO_MODIFY_PATH = 1 leaves
 # PATH alone. No administrator rights are needed.
 #
@@ -13,7 +13,7 @@
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
-    $repo = 'Sahildhillon0/breacher-harness'
+    $repo = 'Sahildhillon0/breacher'
     $dir = if ($env:BREACHER_INSTALL_DIR) { $env:BREACHER_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\breacher' }
 
     function Say($text) { Write-Host "breacher: $text" }
