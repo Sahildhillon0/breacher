@@ -70,6 +70,16 @@ id_type!(
     /// Identifies a model provider or credentialed integration, e.g. `anthropic`, `context7`.
     ProviderId
 );
+id_type!(
+    /// Identifies one engagement: a single CTF challenge or one authorized bounty target
+    /// (Stage 18, #19). Assigned by the [`Store`](crate::Store).
+    EngagementId
+);
+id_type!(
+    /// Identifies one offensive tool the sandbox can provide, e.g. `pwntools`, `radare2`,
+    /// `nmap` (Stage 18, #20).
+    ToolId
+);
 
 /// Milliseconds since the Unix epoch (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
