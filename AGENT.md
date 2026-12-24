@@ -12,6 +12,13 @@ Linux, macOS and Windows. See
 [README.md](README.md) for the overview, [ARCHITECTURE.md](ARCHITECTURE.md) for structure,
 [DESIGN.md](DESIGN.md) for intent.
 
+Breacher is an **offensive-security fork of the Nixxa harness**: the same foundation, aimed at
+**solving CTF challenges and finding bugs in authorized bug-bounty programs** (CTF and bounty
+co-equal). The offensive capabilities (#19–#25) and the stages that ship them (18–21) are in
+ARCHITECTURE.md §12; they fit inside the existing modules, so the dependency rule and the blackbox
+boundaries below are unchanged. The scope guard (#21) is a hard trust boundary: Breacher is only
+for targets you are authorized to test, and is not built to evade defenses elsewhere.
+
 ## Current stage
 
 **Stage 16 in progress: PR A done (D-163 to D-165).**

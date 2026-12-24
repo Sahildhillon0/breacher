@@ -437,7 +437,7 @@ mod tests {
             assert_eq!(base64::decode(&text).unwrap(), &all[..len], "{len}");
         }
         assert_eq!(base64::encode(b"hi"), "aGk=");
-        assert_eq!(base64::encode(b"breacher"), "bml4eGE=");
+        assert_eq!(base64::encode(b"breacher"), "YnJlYWNoZXI=");
         for bad in ["a", "aGk", "a===", "aG=k", "aGk=aGk=", "a!k="] {
             assert!(base64::decode(bad).is_err(), "{bad}");
         }

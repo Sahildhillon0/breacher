@@ -250,6 +250,156 @@ dependencies = [
 ]
 
 [[package]]
+name = "breacher-accounts"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "breacher-contracts",
+ "fd-lock",
+ "keyring",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "breacher-brain"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "breacher-contracts",
+ "bytes",
+ "futures",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "breacher-contracts"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "futures",
+ "futures-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "breacher-controller"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "breacher-contracts",
+ "futures",
+ "getrandom 0.2.17",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "breacher-db"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "breacher-contracts",
+ "futures",
+ "getrandom 0.2.17",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "breacher-harness"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "breacher-accounts",
+ "breacher-brain",
+ "breacher-contracts",
+ "breacher-controller",
+ "breacher-db",
+ "breacher-knowledge",
+ "breacher-sandbox",
+ "crossterm",
+ "futures",
+ "getrandom 0.2.17",
+ "ratatui",
+ "reqwest",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "vt100",
+ "zeroize",
+]
+
+[[package]]
+name = "breacher-knowledge"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "breacher-contracts",
+ "futures",
+ "reqwest",
+ "rustix 1.1.6",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "breacher-sandbox"
+version = "0.2.3"
+dependencies = [
+ "async-trait",
+ "breacher-contracts",
+ "futures",
+ "ignore",
+ "landlock",
+ "libc",
+ "portable-pty",
+ "rustix 1.1.6",
+ "seccompiler",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "streaming-iterator",
+ "tokio",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1420,156 +1570,6 @@ dependencies = [
  "cfg_aliases 0.2.2",
  "libc",
  "memoffset",
-]
-
-[[package]]
-name = "breacher-accounts"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "fd-lock",
- "keyring",
- "breacher-contracts",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "breacher-brain"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "futures",
- "breacher-contracts",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "breacher-contracts"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "futures",
- "futures-core",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "breacher-controller"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "futures",
- "getrandom 0.2.17",
- "hmac",
- "breacher-contracts",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "breacher-db"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "futures",
- "getrandom 0.2.17",
- "breacher-contracts",
- "rusqlite",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "breacher-harness"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "crossterm",
- "futures",
- "getrandom 0.2.17",
- "breacher-accounts",
- "breacher-brain",
- "breacher-contracts",
- "breacher-controller",
- "breacher-db",
- "breacher-knowledge",
- "breacher-sandbox",
- "ratatui",
- "reqwest",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "toml",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "vt100",
- "zeroize",
-]
-
-[[package]]
-name = "breacher-knowledge"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "futures",
- "breacher-contracts",
- "reqwest",
- "rustix 1.1.6",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "breacher-sandbox"
-version = "0.2.3"
-dependencies = [
- "async-trait",
- "futures",
- "ignore",
- "landlock",
- "libc",
- "breacher-contracts",
- "portable-pty",
- "rustix 1.1.6",
- "seccompiler",
- "serde",
- "serde_json",
- "sha2",
- "similar",
- "streaming-iterator",
- "tokio",
- "tracing",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

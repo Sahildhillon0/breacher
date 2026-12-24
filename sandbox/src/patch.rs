@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn hashes_are_sha256_hex() {
-        assert_eq!(hash(b"hello breacher\n"), "cb6112f1c4749bb872768a2125c60119597c2a657661a3618dc11c0a1f68e685");
+        assert_eq!(hash(b"hello breacher\n"), "d8b15eb16ed7c715bc011523d8384d48ed05a00b0539c6969cfde93edcbbbfaa");
         assert_eq!(hash(b"").len(), 64);
     }
 

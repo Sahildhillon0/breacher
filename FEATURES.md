@@ -2,6 +2,12 @@
 
 What Breacher can do, and what is still to come. New features are added here as they land.
 
+Breacher is an offensive-security fork of the Nixxa harness, aimed at **solving CTF challenges and
+finding bugs in authorized bug-bounty programs**. Everything under "Done" is the inherited harness
+foundation (a sandboxed, human-in-the-loop agent); the offensive capabilities that make it a
+CTF/bounty tool are under "Later" (Stages 18–21, ARCHITECTURE.md §12). Use it only where you are
+authorized — CTFs you are playing, and programs whose scope and rules of engagement permit it.
+
 ## Done
 
 - **Sandboxed agent** (`sandbox/`): every command runs isolated. Linux uses bubblewrap + Landlock +
@@ -84,4 +90,22 @@ Tracked in [ISSUES.md](ISSUES.md).
 - **Built-in mouse and keyboard MCP**: a prebuilt MCP server shipped with Breacher that gives the agent
   mouse and keyboard control (move, click, type, hotkeys, screen capture) for desktop apps and
   anything without a CLI. Off unless enabled, and subject to the project policy like any tool.
-- **Teams** (Stage 18): shared policy and budgets, org-wide audit logs, session sharing.
+### Offensive security (CTF + bug bounty)
+
+The offensive build-out, planned as Stages 18–21 (ARCHITECTURE.md §12, capabilities #19–#25):
+
+- **Engagements** (Stage 18): open a CTF challenge or a bounty target as a first-class engagement
+  (files, a `nc host port`, a URL, a binary, or in-scope hosts + rules of engagement), resumable
+  with `--continue`.
+- **Offensive toolkit in the sandbox** (Stage 18): pwntools, gdb/pwndbg, radare2 / Ghidra headless,
+  binwalk, john/hashcat, ffuf, nmap, sqlmap and an HTTP proxy, confined like everything else.
+- **Scope guard / rules of engagement** (Stage 19): a session-locked allowlist of in-scope targets,
+  rate limits and forbidden payloads that can be tightened but never loosened mid-session.
+- **Remote target connections** (Stage 19): interactive tubes (`nc` / pwntools `remote`) and an
+  intercepting proxy, logged and scope-checked.
+- **Category playbooks** (Stage 20): skill packs for web, pwn, crypto, rev, forensics and misc, and
+  for bounty classes (IDOR, SSRF, XSS, auth, injection).
+- **Flag & PoC verification** (Stage 21): recognise and optionally submit flags; build and re-run a
+  minimal reproducible PoC.
+- **Evidence capture & reports** (Stage 21): collect artifacts and emit a CTF writeup or a bounty
+  report (impact, CVSS, repro, remediation).

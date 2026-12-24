@@ -37,7 +37,7 @@ use breacher_contracts::Secret;
 
 use super::store::{SecretStore, StoreError};
 
-const MAGIC: &[u8; 8] = b"BREACHERACC";
+const MAGIC: &[u8; 11] = b"BREACHERACC";
 const FORMAT: u8 = 1;
 const SALT_LEN: usize = 16;
 const CHECK_LEN: usize = 32;

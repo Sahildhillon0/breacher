@@ -235,7 +235,12 @@ criteria (see [ARCHITECTURE.md § Stages](ARCHITECTURE.md#stages)).
 | 15 | Editor & CI | **Agent Client Protocol** for editors, **GitHub Action / CI mode** | **done** |
 | 16 | Every OS, agent memory and a new UI | Sandbox backends for macOS and Windows; the agent's own notes as layered git repositories (user and project, done in PR B); a single-column UI like Claude Code's, with Auto as the default mode | in progress (PR A: the UI and Auto, done; PR B: agent memory, done) |
 | 17 | Hardening & release | Config UX, packaging, `v0.1.0` | in progress |
-| 18 | Team *(later)* | Shared policy and budgets, org-wide audit logs, session sharing | later |
+| 18 | Engagements & offensive toolkit | Open a CTF challenge or a bounty target as an **engagement**; an **offensive toolkit** (pwntools, gdb, radare2/Ghidra, nmap, ffuf, sqlmap, hashcat, HTTP proxy) inside the sandbox | planned |
+| 19 | Scope guard & target connections | A **session-locked scope / rules of engagement** (can't be loosened mid-session), rate limits, forbidden payloads; scope-checked tubes and an intercepting proxy | planned |
+| 20 | Category playbooks | Skill packs for web, pwn, crypto, rev, forensics, misc, and bounty classes (IDOR, SSRF, XSS, auth, injection) | planned |
+| 21 | Verification, evidence & reports | **Flag/PoC verification**, evidence capture, and a **CTF writeup / bounty report** generator | planned |
+
+> Stages 18–21 are the offensive-security build-out (ARCHITECTURE.md §12, capabilities #19–#25).
 
 ## Installing
 

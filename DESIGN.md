@@ -14,6 +14,14 @@ vault), understands your code (CodeGraph) and reads current docs (Context7). Und
 every part is a replaceable blackbox, so Breacher can grow by swapping parts rather than
 rewriting them.
 
+Breacher aims that agent at **offensive security**: solving Capture-the-Flag challenges and
+finding bugs in authorized bug-bounty programs, as co-equal workflows. The sandbox that keeps
+the agent off your machine becomes the thing that also contains the offensive toolkit; the
+human-in-the-loop modes become approval over what gets sent at a target; and a **scope guard
+that cannot be loosened mid-session** keeps work strictly inside what you are allowed to test.
+The offensive plan is ARCHITECTURE.md §12 (capabilities #19–#25) and Stages 18–21. This is a
+tool for authorized testing only — not for reaching systems you have no permission to touch.
+
 ## 2. Principles
 
 1. **Blackbox everything.** Each module has one job and one contract. To change one thing,
@@ -573,6 +581,7 @@ run failures. A budget stop still leaves a verified audit and patch for review.
 | D-202 | **A worker's answer is capped at 6,000 characters in the lead's conversation.** `capped` cuts at the last line break of the kept part when there is one, closes an open code fence, and ends with a note that the whole answer is in the worker's session - whose id the observation carries. The failure message is capped too (a provider's error body can be long), and an empty or blank answer is `Outcome::Failed`, never an empty `Outcome::Text`. Workers are told the cap in their instructions, so they answer briefly. | A real swarm run had three of four workers answer at their 16k output limit in one step: ~50k tokens went into the lead at once and the session's budget was gone. Six thousand characters is about two thousand tokens per worker: enough for a report, four of them still small. | 17 |
 | D-203 | **A worker's answer gets more room than a provider's default.** Its request sets `Limits.max_output_tokens` to half its context window, at most 65,536; the lead's request keeps the provider's default. | A worker writes its whole report in one turn, and a 16k default cut real design work mid-sentence - the turn then ended as `stopped: output limit` and came back as "the worker answered nothing". Half the window is the most the brain leaves for an answer anyway, and the cap keeps the reserve sane on a 4M-token model. | 17 |
 | D-204 | **Readable reasoning is asked for, found wherever it comes, and its absence is said.** Claude models that think unasked (Fable, Mythos, Opus, Sonnet and Haiku 5.x, on every route) are sent `thinking: {type: "adaptive", display: "summarized"}`; older ones are sent nothing, since it would turn thinking on or be refused. OpenAI-compatible reasoning is read from `reasoning`, `reasoning_content`, or the text and summaries in `reasoning_details`. The thinking line comes back when a model reasons again after some answer text, blank text doesn't hide it, separate thoughts are separate paragraphs, and expanded it stays on the first row when the reasoning is longer than the screen. With nothing readable it says so. CI's events leave reasoning deltas out, as they do text deltas. | D-198's line expanded to nothing on the default Claude model, whose `display` defaults to `omitted`, and on models whose reasoning comes only encrypted (seen live on OpenCode Go), with no way to tell that from a bug. A delta is too small a piece to scrub for secrets. | 17 |
+| D-205 | **Forked Nixxa into Breacher, an offensive-security agent, and dropped the team step.** Breacher is a rename-everything fork aimed at CTF challenges and authorized bug-bounty work, as co-equal workflows. The old "team features" capability (#14) and Stage 18 (Team) are removed; in their place ARCHITECTURE.md §12 adds offensive capabilities #19–#25 (engagement intake, an in-sandbox offensive toolkit, a session-locked scope guard / rules of engagement, scope-checked remote target connections, category playbooks, flag/PoC verification, and evidence capture + report generation) and Stages 18–21 that ship them. Each fits inside the existing modules; the dependency rule and the blackbox boundaries don't change. | A team server was never the point of this fork, and the sandbox, the human-in-the-loop modes, the policy layering and the audit are exactly the seams an offensive agent needs — so the direction changes, not the architecture. The scope guard (#21) makes "authorized targets only" something the sandbox enforces, not just a note. | 18 |
 
 New decisions get the next ID. A reversed decision is struck through, not deleted.
 
@@ -599,9 +608,9 @@ New decisions get the next ID. A reversed decision is struck through, not delete
 - ~~Agent memory: should a write to the *user* layer ask?~~ Resolved by D-166: it doesn't (the
   user's decision); it is its own source, shown apart in `ctrl-k`, and its notes are labelled
   reference only.
-- Agent memory: should the project layer be shareable with a team later (a remote, or a folder
-  in the repository), given that a note is never an instruction to another user's agent? Still
-  open; Stage 16 has no remote.
+- Agent memory: should the project layer be shareable later (a remote, or a folder in the
+  repository), given that a note is never an instruction to another user's agent? Still open;
+  Stage 16 has no remote.
 - ~~UI redesign (Stage 16, D-163): which key expands and folds an action's output, and does it
   work on the selected entry or the latest? Where do job ends, wake-ups and the notification
   badge live once the Activity pane is gone?~~ Resolved by D-164: `ctrl+o`, the chosen entry else
@@ -631,8 +640,12 @@ New decisions get the next ID. A reversed decision is struck through, not delete
   service per data directory (so one per user on a machine), a Unix socket in it; the Windows
   transport is Stage 16's.
 - ~~Should ACP let the editor perform file writes?~~ Resolved by D-155: sandbox only.
-- Team features (Stage 18): self-hosted only, or also hosted? What can be shared without
-  sharing the content of sessions?
+- Scope guard (Stage 19): how is scope entered and locked — a program's structured scope file,
+  manual host/port/path entry, or both? How are wildcard and out-of-scope rules expressed, and
+  should rate limits be per-host or per-engagement?
+- Flag/PoC verification (Stage 21): should flag auto-submit ever be allowed in Auto mode, or
+  always confirmed? For bounty, how much of a PoC may re-run without asking, given the
+  forbidden-payload policy?
 - "Work on a copy" (D-048): offer the agent's changes back as a patch or a diff to apply, and
   clean the copy up then?
 - Windows sandbox backend: AppContainer, WSL2, or container-only? (For now container-only, D-178.)
