@@ -151,6 +151,10 @@ pub struct BwrapConfig {
     /// A verified, extracted offensive-toolkit bundle on the host (Stage 18, #20), mounted
     /// read-only; `None` for no toolkit. The harness verifies and extracts it; see `toolkit`.
     pub toolkit: Option<PathBuf>,
+    /// The engagement scope the network proxy enforces on every target connection (Stage 19, #21);
+    /// `None` for no scope, where the network policy alone decides. Applied at build time and live
+    /// through [`Sandbox::set_scope`](breacher_contracts::Sandbox::set_scope).
+    pub scope: Option<breacher_contracts::Scope>,
     /// Tests only: names the network proxy resolves from this table instead of asking the
     /// system resolver. The harness leaves it empty.
     #[doc(hidden)]
@@ -181,6 +185,7 @@ impl BwrapConfig {
             checkpoints: None,
             lsp: crate::lsp::LspConfig::default(),
             toolkit: None,
+            scope: None,
             hosts: std::collections::HashMap::new(),
         }
     }
@@ -405,6 +410,7 @@ impl BwrapSandbox {
         // The proxy's private directory goes where the user's runtime files do.
         let base = config.runtime_dir.clone().unwrap_or_else(std::env::temp_dir);
         let proxy = Proxy::new(&base, config.hosts.clone(), events.clone());
+        proxy.set_scope(config.scope.clone());
         let checkpoints =
             config.checkpoints.as_ref().map(|c| crate::checkpoint::Checkpoints::new(&workspace, c)).transpose()?;
         let toolkit = config.toolkit.as_deref().and_then(crate::toolkit::Toolkit::load);
@@ -1399,6 +1405,11 @@ impl Sandbox for BwrapSandbox {
         }
         self.inner.proxy.set_policy(policy);
         Ok(())
+    }
+
+    fn set_scope(&self, scope: Option<breacher_contracts::Scope>) {
+        // Host-side only: the proxy enforces it; the daemon is not involved.
+        self.inner.proxy.set_scope(scope);
     }
 
     fn subscribe(&self) -> BoxStream<'static, SandboxEvent> {

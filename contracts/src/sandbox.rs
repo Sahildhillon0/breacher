@@ -209,6 +209,14 @@ pub trait Sandbox: Send + Sync {
         Err(SandboxError::Unsupported("this sandbox can't restrict the network".into()))
     }
 
+    /// Sets the engagement scope the sandbox enforces on every target connection (Stage 19, #21),
+    /// for the next connection a command makes; `None` for no scope, where the network policy alone
+    /// decides. Only a backend with a network proxy enforces it; the default, for backends that
+    /// can't restrict the network, is to do nothing.
+    fn set_scope(&self, scope: Option<crate::Scope>) {
+        let _ = scope;
+    }
+
     /// Opens the user's interactive terminal (`ctrl+t`) with `size`. The default, for backends
     /// without one, is [`SandboxError::Unsupported`].
     async fn open_terminal(&self, size: TerminalSize) -> Result<OpenTerminal, SandboxError> {

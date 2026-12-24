@@ -42,6 +42,9 @@ impl Proxy {
     /// Only `Off` is ever set: `set_network` checks [`Proxy::usable`] first.
     pub(crate) fn set_policy(&self, _policy: NetworkPolicy) {}
 
+    /// Stored for parity with the Linux proxy; nothing is enforced here (the network is off).
+    pub(crate) fn set_scope(&self, _scope: Option<breacher_contracts::Scope>) {}
+
     pub(crate) fn begin_foreground(&self) {}
 
     pub(crate) async fn end_foreground(&self) -> Vec<NetRequest> {

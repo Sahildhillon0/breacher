@@ -36,7 +36,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio::sync::{Notify, Semaphore, broadcast};
 
-use breacher_contracts::{JobId, NetRequest, NetResult, NetworkPolicy, SandboxEvent, Timestamp};
+use breacher_contracts::{JobId, NetRequest, NetResult, NetworkPolicy, SandboxEvent, Scope, ScopeDecision, Timestamp};
 
 use self::rules::Host;
 use self::tls::Hello;
@@ -94,6 +94,12 @@ struct Foreground {
 
 struct Shared {
     policy: RwLock<NetworkPolicy>,
+    /// The engagement scope the proxy enforces on every target connection (Stage 19, #21);
+    /// `None` for no scope, where the network policy alone decides. Read live, so
+    /// [`Proxy::set_scope`] takes effect on the next connection.
+    scope: RwLock<Option<Scope>>,
+    /// Per-target token buckets for the scope's `rate_limit` (requests/sec per host).
+    throttle: Mutex<HashMap<String, TokenBucket>>,
     /// Names resolved without asking the system resolver (tests).
     hosts: HashMap<String, Vec<IpAddr>>,
     events: broadcast::Sender<SandboxEvent>,
@@ -131,6 +137,8 @@ impl Proxy {
         };
         let shared = Arc::new(Shared {
             policy: RwLock::new(NetworkPolicy::Off),
+            scope: RwLock::new(None),
+            throttle: Mutex::new(HashMap::new()),
             hosts,
             events,
             foreground: Mutex::default(),
@@ -183,6 +191,23 @@ impl Proxy {
     pub(crate) fn set_policy(&self, policy: NetworkPolicy) {
         if let Ok(mut current) = self.shared.policy.write() {
             *current = policy;
+        }
+    }
+
+    /// The engagement scope the proxy enforces, if any.
+    #[cfg(test)]
+    pub(crate) fn scope(&self) -> Option<Scope> {
+        self.shared.scope.read().ok().and_then(|s| s.clone())
+    }
+
+    /// Sets the engagement scope (Stage 19, #21). Takes effect for the next connection; the
+    /// per-target rate limiters are reset so a new scope's limit starts fresh.
+    pub(crate) fn set_scope(&self, scope: Option<Scope>) {
+        if let Ok(mut current) = self.shared.scope.write() {
+            *current = scope;
+        }
+        if let Ok(mut buckets) = self.shared.throttle.lock() {
+            buckets.clear();
         }
     }
 
@@ -242,6 +267,34 @@ struct Request {
     port: u16,
     method: Option<String>,
     url: Option<String>,
+}
+
+/// A per-target rate limiter (a token bucket, implemented as GCRA). It never rejects a request:
+/// [`TokenBucket::reserve`] returns the instant a request may proceed, spacing requests so the
+/// host sees at most `rate` per second, after an initial burst of up to `rate`.
+struct TokenBucket {
+    /// The minimum spacing between requests, `1 / rate`.
+    interval: Duration,
+    /// How far ahead of now the schedule may run: the burst allowance, `interval * (rate - 1)`.
+    tolerance: Duration,
+    /// The theoretical arrival time of the next conforming request.
+    tat: Instant,
+}
+
+impl TokenBucket {
+    /// A bucket for `rate` requests per second (`rate >= 1`), as of `now`.
+    fn new(rate: u32, now: Instant) -> Self {
+        let interval = Duration::from_secs_f64(1.0 / f64::from(rate.max(1)));
+        Self { interval, tolerance: interval * (rate.max(1) - 1), tat: now }
+    }
+
+    /// Reserves one request and returns when it may proceed (never before `now`).
+    fn reserve(&mut self, now: Instant) -> Instant {
+        let tat = self.tat.max(now);
+        let proceed = tat.checked_sub(self.tolerance).unwrap_or(now).max(now);
+        self.tat = tat + self.interval;
+        proceed
+    }
 }
 
 impl Shared {
@@ -310,7 +363,9 @@ impl Shared {
 
     /// CONNECT: check, resolve, connect, then the ClientHello's server name must be the host.
     async fn tunnel(&self, policy: &NetworkPolicy, mut req: Request, mut client: UnixStream, early: Vec<u8>) {
-        let (host, mut upstream) = match self.open(policy, &mut req).await {
+        // CONNECT carries no visible path, so the scope sees `None` (a `path_prefix` rule only
+        // governs plain HTTP).
+        let (host, mut upstream) = match self.open(policy, &mut req, None).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -373,7 +428,7 @@ impl Shared {
                 return self.log(req, 0, 0, NetResult::Blocked { reason: why });
             }
         };
-        let (host, upstream) = match self.open(policy, &mut req).await {
+        let (host, upstream) = match self.open(policy, &mut req, Some(path)).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -407,12 +462,47 @@ impl Shared {
         self.log(req, up, down.into_inner(), NetResult::Allowed);
     }
 
-    /// Checks the policy, resolves, and connects to the first public address that answers.
-    /// The error is an HTTP status and a reason; 403 means blocked.
-    async fn open(&self, policy: &NetworkPolicy, req: &mut Request) -> Result<(Host, TcpStream), (u16, String)> {
+    /// Checks the scope and the policy, resolves, and connects to the first public address that
+    /// answers. The error is an HTTP status and a reason; 403 means blocked.
+    ///
+    /// The scope decision rule (Stage 19, #21), for a connection to `host:port` (and `path`, for
+    /// plain HTTP):
+    /// * scope set and `OutOfScope` → hard DENY: an explicit exclusion wins, and is not overridable;
+    /// * scope set and `InScope` → ALLOW, skipping the network policy, then throttle per target;
+    /// * no scope set, or `Unlisted` → fall back to the network policy unchanged, so hosts a preset
+    ///   allows (e.g. crates.io) still work and a truly unknown host stays denied unless the policy
+    ///   allows it. (Overriding an `Unlisted` host is done elsewhere by updating the scope.)
+    async fn open(
+        &self,
+        policy: &NetworkPolicy,
+        req: &mut Request,
+        path: Option<&str>,
+    ) -> Result<(Host, TcpStream), (u16, String)> {
         let host = Host::parse(&req.host).ok_or((400, format!("`{}` isn't a host", req.host)))?;
         req.host = host.shown();
-        rules::decide(policy, &host, req.port).map_err(|why| (403, why))?;
+        let scope = self.scope.read().ok().and_then(|s| s.clone());
+        let decision = scope.as_ref().map(|s| s.decide(&req.host, req.port, path));
+        match decision {
+            Some(ScopeDecision::OutOfScope) => {
+                tracing::info!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: out of scope, denied");
+                return Err((403, format!("{} is out of scope for this engagement", req.host)));
+            }
+            Some(ScopeDecision::InScope) => {
+                tracing::debug!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: in scope, allowed");
+            }
+            other => {
+                if other == Some(ScopeDecision::Unlisted) {
+                    tracing::debug!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: unlisted, deferring to the network policy");
+                }
+                rules::decide(policy, &host, req.port).map_err(|why| (403, why))?;
+            }
+        }
+        // Throttle allowed traffic to in-scope targets to the program's rate limit (never a refusal).
+        if decision == Some(ScopeDecision::InScope) {
+            if let Some(rate) = scope.as_ref().and_then(|s| s.rate_limit) {
+                self.throttle(&req.host, rate).await;
+            }
+        }
         let addrs = self.resolve(&host, req.port).await.map_err(|why| (502, why))?;
         let public: Vec<SocketAddr> = addrs.iter().copied().filter(|addr| rules::is_public(addr.ip())).collect();
         if public.is_empty() {
@@ -429,6 +519,23 @@ impl Shared {
             }
         }
         Err((502, format!("couldn't connect to {}: {last}", req.host)))
+    }
+
+    /// Delays an in-scope request so each target host stays within `rate` requests per second,
+    /// over a per-host token bucket. A rate of 0 means no limit. Never refuses, only waits.
+    async fn throttle(&self, host: &str, rate: u32) {
+        if rate == 0 {
+            return;
+        }
+        let proceed = {
+            let mut buckets = self.throttle.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            buckets.entry(host.to_string()).or_insert_with(|| TokenBucket::new(rate, now)).reserve(now)
+        };
+        let wait = proceed.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
     }
 
     async fn resolve(&self, host: &Host, port: u16) -> Result<Vec<SocketAddr>, String> {
