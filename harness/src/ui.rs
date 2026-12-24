@@ -144,6 +144,7 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
     draw_profile(frame, app, theme, body);
     draw_network(frame, app, theme, body);
     draw_scope(frame, app, theme, body);
+    draw_targets(frame, app, theme, body);
     draw_policy(frame, app, theme, body);
     draw_knowledge(frame, app, theme, body);
     draw_mcp(frame, app, theme, body);
@@ -212,6 +213,9 @@ fn status_line(app: &App, theme: Theme) -> Line<'static> {
     }
     if let Some(text) = crate::scope_view::status(app.engagement.as_ref()) {
         part(&mut spans, text, theme.accent());
+    }
+    if let Some(text) = crate::targets_view::status(&app.targets) {
+        part(&mut spans, text, theme.ok());
     }
     if let Some((text, tone)) = app.policy.status() {
         part(&mut spans, text, tone_style(tone, theme));
@@ -624,6 +628,8 @@ pub(crate) fn describe(request: &ActionRequest) -> (String, String) {
                 ("hover".into(), format!("{path}:{}:{}", position.line, position.column))
             }
             SandboxAction::RepoMap { budget, .. } => ("repo-map".into(), format!("{budget} tokens")),
+            SandboxAction::Intercepted => ("list-requests".into(), String::new()),
+            SandboxAction::Replay { request } => ("replay".into(), format!("{} {}", request.method, request.url)),
         },
         Action::Knowledge { action } => match action {
             KnowledgeAction::Call { source, tool, args } => (source.to_string(), format!("{tool} {args}")),
@@ -1025,6 +1031,8 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         "1 off · 2 allow · 3 open · ↑/↓ choose · space preset on/off · a add host · d remove · esc close".to_string()
     } else if app.scope.open {
         "pgup/pgdn scroll · esc close (read-only)".to_string()
+    } else if app.targets.open {
+        "r refresh captured requests · pgup/pgdn scroll · esc close (read-only)".to_string()
     } else if app.policy.open && app.policy.pending.is_some() {
         "y accept the change · n keep the policy in force · ↑/↓ pgup/pgdn scroll · esc close".to_string()
     } else if app.policy.open && app.checks.as_ref().is_some_and(|(_, confirmed)| !confirmed) {
@@ -1101,6 +1109,7 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         || app.engage.is_some()
         || app.network.open
         || app.scope.open
+        || app.targets.open
         || app.policy.open
         || app.plan.is_some()
         || app.undo.is_some()
@@ -2362,6 +2371,86 @@ fn draw_scope(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
         seen: None,
     };
     app.scope.scroll = draw_panel(frame, over, theme, panel);
+}
+
+/// The targets view (`/targets`, #22), over the panes: the engagement's open tubes, the SOCKS
+/// proxy port, and the web exchanges the intercepting proxy captured, all read-only. Hosts and
+/// URLs come from the engagement and the captured traffic (already secret-scrubbed): every string
+/// goes through `safe::line`.
+fn draw_targets(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
+    if !app.targets.open {
+        return;
+    }
+    let width = 110;
+    let inner = usize::from(width.min(over.width).saturating_sub(2)).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    match app.engagement.as_ref() {
+        None => {
+            lines.push(Line::styled("No engagement — no targets.", Style::new().add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled(
+                "Set one up with /engage to work on a CTF challenge or a bug-bounty target.",
+                theme.dim(),
+            ));
+        }
+        Some(engagement) => {
+            let view = &app.targets;
+            lines.push(Line::from(vec![
+                Span::styled("Engagement  ", theme.dim()),
+                Span::raw(safe::line(&engagement.title)),
+            ]));
+            lines.push(Line::default());
+            // The SOCKS proxy, for proxychains.
+            lines.push(Line::styled("SOCKS proxy", theme.dim().add_modifier(Modifier::BOLD)));
+            match view.socks_port {
+                Some(port) => lines.push(Line::raw(format!("  127.0.0.1:{port}  (proxychains)"))),
+                None => lines.push(Line::styled("  none".to_string(), theme.dim())),
+            }
+            lines.push(Line::default());
+            // The raw tubes opened to remote targets.
+            lines.push(Line::styled("Tubes (nc / pwntools)", theme.dim().add_modifier(Modifier::BOLD)));
+            if view.tubes.is_empty() {
+                lines.push(Line::styled("  no tubes open".to_string(), theme.dim()));
+            } else {
+                for tube in &view.tubes {
+                    let tls = if tube.target.tls { " tls" } else { "" };
+                    lines.push(Line::raw(format!(
+                        "  127.0.0.1:{} → {}:{}{tls}",
+                        tube.local_port,
+                        safe::line(&tube.target.host),
+                        tube.target.port,
+                    )));
+                }
+            }
+            lines.push(Line::default());
+            // The web exchanges the intercepting proxy captured.
+            lines.push(Line::styled("Captured web requests", theme.dim().add_modifier(Modifier::BOLD)));
+            if let Some(why) = &view.error {
+                lines.push(Line::styled(format!("  couldn't read them: {}", safe::line(why)), theme.bad()));
+            } else if view.exchanges.is_empty() {
+                lines.push(Line::styled("  none captured yet".to_string(), theme.dim()));
+            } else {
+                for exchange in &view.exchanges {
+                    lines.push(Line::raw(format!("  {}", safe::line(&crate::targets_view::exchange_line(exchange)))));
+                }
+            }
+        }
+    }
+    let foot =
+        wrap("Read-only. Breacher opens the tubes and surfaces the proxy; the sandbox enforces the scope.", inner)
+            .into_iter()
+            .map(|row| Line::styled(row, theme.pending()))
+            .collect();
+    let panel = Panel {
+        title: " Targets ",
+        border: theme.accent(),
+        width,
+        height: Height::Middle,
+        body: lines,
+        foot,
+        scroll: Some(app.targets.scroll),
+        seen: None,
+    };
+    app.targets.scroll = draw_panel(frame, over, theme, panel);
 }
 
 /// The policy view (`ctrl+p`, #5), over the panes: the rules in force and where each came

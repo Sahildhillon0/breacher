@@ -2793,6 +2793,9 @@ impl Controller {
         let from_sources = self.config.source_instructions.iter().filter(|(source, _)| sent(source));
         let sandbox = self.sandbox.capabilities();
         let network = network::instructions(&sandbox.network, sandbox.isolated);
+        // Target connections (Stage 19, #22): only while an engagement is active, so the agent is
+        // told its in-scope targets are reachable as tubes and through the SOCKS proxy.
+        let targets = network::targets(self.config.engagement.is_some(), self.sandbox.socks_port());
         Context {
             session,
             account: self.config.account.clone(),
@@ -2800,6 +2803,7 @@ impl Controller {
             instructions: std::iter::once(self.config.instructions.as_str())
                 .chain(from_sources.map(|(_, text)| text.trim_start_matches('\n')))
                 .chain([self.project_rules.as_str(), network.as_str()])
+                .chain(targets.as_deref())
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n"),

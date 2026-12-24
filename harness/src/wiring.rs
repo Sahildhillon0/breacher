@@ -1558,6 +1558,7 @@ pub(crate) mod tests {
                 | UiEvent::AnthropicSignedIn(_)
                 | UiEvent::SessionsListed(_)
                 | UiEvent::EngagementsListed(_)
+                | UiEvent::Intercepted(_)
                 | UiEvent::Replayed(_)
                 | UiEvent::Exported(_)
                 | UiEvent::UndoDiff { .. }

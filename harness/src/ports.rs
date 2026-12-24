@@ -56,6 +56,9 @@ pub(crate) enum UiEvent {
     SessionsListed(Result<Vec<breacher_contracts::SessionInfo>, String>),
     /// The stored engagements, for the engagement screen (`/engage`).
     EngagementsListed(Result<Vec<breacher_contracts::Engagement>, String>),
+    /// The web exchanges the sandbox's intercepting proxy captured, for the targets view
+    /// (`/targets`, #22), or why they couldn't be read.
+    Intercepted(Result<Vec<breacher_contracts::HttpExchange>, String>),
     /// Transcript matches for the session list's query, or why not.
     SessionsFound { query: String, result: Result<Vec<breacher_contracts::SearchHit>, String> },
     /// A stored session for the replay, or why it can't be read.

@@ -7,7 +7,7 @@ use std::time::Duration;
 use breacher_contracts::Credentials;
 use breacher_contracts::{
     AccountRef, ActionId, Brain, Engagement, EventSink, KnowledgeEntry, NewEngagement, OpenTerminal, Sandbox,
-    SessionId, SourceId, SourceStatus, Store, TerminalEvent, TerminalSize, WorkspaceInfo,
+    SessionId, SourceId, SourceStatus, Store, TargetKind, TerminalEvent, TerminalSize, TubeTarget, WorkspaceInfo,
 };
 use breacher_contracts::{ApprovalMode, Knowledge};
 use breacher_controller::scrub::Scrubber;
@@ -511,6 +511,9 @@ async fn begin(
             tab.app.engagement = engagement;
             // Confine the sandbox's network to the engagement's scope (#21); the proxy enforces it.
             place.sandbox.set_scope(tab.app.engagement.as_ref().and_then(crate::engage_view::enforced_scope));
+            // Open a raw tube to each in-scope remote target (#22), and note the SOCKS port, so the
+            // agent and the /targets view can reach them. Guarded: a failure never blocks the session.
+            open_target_tubes(&mut tab.app, &place.sandbox).await;
             if resume.is_some() {
                 // Known before the controller says so: no other tab may resume it meanwhile.
                 tab.app.session = resume.clone();
@@ -526,6 +529,29 @@ async fn begin(
 
 fn effect_is_keep(effect: &Effect) -> bool {
     matches!(effect, Effect::KeepKeychain)
+}
+
+/// Opens a raw tube to each in-scope remote target of the session's engagement (#22), and records
+/// the sandbox's SOCKS port, for the agent and the `/targets` view. Each failure is logged and
+/// skipped so a backend without tubes — or one target that won't open — never blocks the session.
+async fn open_target_tubes(app: &mut App, sandbox: &Arc<dyn Sandbox>) {
+    app.targets.tubes.clear();
+    app.targets.socks_port = sandbox.socks_port();
+    let Some(engagement) = app.engagement.as_ref() else { return };
+    let remotes: Vec<TubeTarget> = engagement
+        .targets
+        .iter()
+        .filter_map(|target| match &target.kind {
+            TargetKind::Remote { host, port, tls } => Some(TubeTarget { host: host.clone(), port: *port, tls: *tls }),
+            _ => None,
+        })
+        .collect();
+    for target in remotes {
+        match sandbox.open_tube(target.clone()).await {
+            Ok(info) => app.targets.tubes.push(info),
+            Err(err) => tracing::info!(host = %target.host, port = target.port, %err, "couldn't open a target tube"),
+        }
+    }
 }
 
 /// Sets up `tab` with the accounts found: they can be changed in it, and the one to start with
@@ -1160,6 +1186,9 @@ async fn replace_session(
             tab.app.engagement = engagement;
             // Confine the sandbox's network to the engagement's scope (#21); the proxy enforces it.
             place.sandbox.set_scope(tab.app.engagement.as_ref().and_then(crate::engage_view::enforced_scope));
+            // Open a raw tube to each in-scope remote target (#22), and note the SOCKS port, so the
+            // agent and the /targets view can reach them. Guarded: a failure never blocks the session.
+            open_target_tubes(&mut tab.app, &place.sandbox).await;
             // Known before the controller says so: no other tab may resume it meanwhile.
             tab.app.session.clone_from(&resume);
             tab.session = Some(start_session(
@@ -2619,6 +2648,16 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                         let _ = ui_tx.send(UiEvent::EngagementsListed(result));
                     });
                 }
+                Effect::ListIntercepted => {
+                    // Read from the same sandbox the session runs in, so captured traffic shows.
+                    if let Some(sandbox) = tab.workplace.as_ref().map(|place| place.sandbox.clone()) {
+                        let ui_tx = ui_tx.clone();
+                        tokio::spawn(async move {
+                            let result = sandbox.intercepted().await.map_err(|err| err.to_string());
+                            let _ = ui_tx.send(UiEvent::Intercepted(result));
+                        });
+                    }
+                }
                 Effect::CreateEngagement(draft) => {
                     engage(tab, Engage::New(draft), models.as_deref(), &store, &config, &mut endings).await;
                 }
@@ -3048,6 +3087,7 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
         UiEvent::Switched(result) => return app.switched(result.map(|switch| switch.account)),
         UiEvent::SessionsListed(result) => app.sessions_listed(result),
         UiEvent::EngagementsListed(result) => app.engagements_listed(result),
+        UiEvent::Intercepted(result) => app.intercepted(result),
         UiEvent::SessionsFound { query, result } => app.sessions_found(&query, result),
         UiEvent::Replayed(result) => app.replayed(result),
         UiEvent::Exported(result) => app.exported(result),

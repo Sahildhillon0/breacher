@@ -62,6 +62,8 @@ pub(crate) fn sandbox_name(kind: SandboxActionKind) -> &'static str {
         SandboxActionKind::References => "find_references",
         SandboxActionKind::Hover => "hover",
         SandboxActionKind::RepoMap => "repo_map",
+        SandboxActionKind::Intercepted => "list_requests",
+        SandboxActionKind::Replay => "replay_request",
     }
 }
 
@@ -267,6 +269,28 @@ fn sandbox_definition(kind: SandboxActionKind, jobs: bool) -> Value {
             }),
             vec![],
         ),
+        SandboxActionKind::Intercepted => (
+            "List the web requests the intercepting proxy captured for in-scope targets this session, as JSON \
+             (method, URL, status, headers, bodies). Use it to see traffic before replaying or mutating a request.",
+            json!({}),
+            vec![],
+        ),
+        SandboxActionKind::Replay => (
+            "Send an HTTP request to an in-scope target through the intercepting proxy and return the captured \
+             request/response as JSON. Use it to replay or mutate a request (method, URL, headers, body). An \
+             out-of-scope host is refused.",
+            json!({
+                "method": { "type": "string", "description": "The HTTP method, e.g. GET or POST." },
+                "url": { "type": "string", "description": "The full URL; its host must be in scope." },
+                "headers": {
+                    "type": "array",
+                    "description": "Optional request headers as [name, value] pairs.",
+                    "items": { "type": "array", "items": { "type": "string" } }
+                },
+                "body": { "type": "string", "description": "Optional request body." }
+            }),
+            vec!["method", "url"],
+        ),
     };
     json!({
         "name": sandbox_name(kind),
@@ -363,6 +387,8 @@ fn sandbox_action(
         SandboxActionKind::Definition | SandboxActionKind::Hover => &["path", "line", "column"],
         SandboxActionKind::References => &["path", "line", "column", "include_declaration"],
         SandboxActionKind::RepoMap => &["budget"],
+        SandboxActionKind::Intercepted => &[],
+        SandboxActionKind::Replay => &["method", "url", "headers", "body"],
     };
     if let Some(extra) = input.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(invalid(name, &format!("unexpected field `{}`", printable(extra))));
@@ -475,6 +501,43 @@ fn sandbox_action(
                 },
             };
             SandboxAction::RepoMap { budget, exclude: Vec::new() }
+        }
+        SandboxActionKind::Intercepted => SandboxAction::Intercepted,
+        SandboxActionKind::Replay => {
+            let headers = match input.get("headers") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => {
+                    let mut headers = Vec::with_capacity(items.len());
+                    for item in items {
+                        match item.as_array().map(Vec::as_slice) {
+                            Some([Value::String(hname), Value::String(hvalue)]) => {
+                                headers.push((hname.clone(), hvalue.clone()));
+                            }
+                            _ => {
+                                return Err(invalid(
+                                    name,
+                                    "each `headers` entry must be a [name, value] pair of strings",
+                                ));
+                            }
+                        }
+                    }
+                    headers
+                }
+                Some(_) => return Err(invalid(name, "`headers` must be an array of [name, value] pairs")),
+            };
+            let body = match input.get("body") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::String(body)) => body.clone().into_bytes(),
+                Some(_) => return Err(invalid(name, "`body` must be a string")),
+            };
+            SandboxAction::Replay {
+                request: breacher_contracts::ReplayRequest {
+                    method: string("method")?,
+                    url: string("url")?,
+                    headers,
+                    body,
+                },
+            }
         }
         SandboxActionKind::References => {
             let include_declaration = match input.get("include_declaration") {
@@ -849,6 +912,13 @@ pub(crate) fn tool_use_for(action: &Action) -> (String, Value) {
                     "column": position.column,
                     "include_declaration": include_declaration
                 }),
+                SandboxAction::Intercepted => json!({}),
+                SandboxAction::Replay { request } => json!({
+                    "method": request.method,
+                    "url": request.url,
+                    "headers": request.headers.iter().map(|(n, v)| json!([n, v])).collect::<Vec<_>>(),
+                    "body": String::from_utf8_lossy(&request.body),
+                }),
             };
             (sandbox_name(action.kind()).to_string(), input)
         }
@@ -918,6 +988,28 @@ mod tests {
         let Intent::Act { request } = to_intent(&map, "exec", "c3".into(), json!("ls")).unwrap() else { panic!() };
         assert_eq!(tool_use_for(&request.action).1, json!({}));
         assert!(to_intent(&map, "rm -rf", "c4".into(), json!({})).is_err(), "a name no API takes back");
+    }
+
+    #[test]
+    fn the_intercept_tools_are_offered_and_a_replay_call_maps_to_the_action() {
+        let kinds = vec![SandboxActionKind::Intercepted, SandboxActionKind::Replay];
+        let (definitions, map) = build(&context(kinds, vec![]));
+        let names: Vec<_> = definitions.iter().filter_map(|d| d["name"].as_str()).collect();
+        assert!(names.contains(&"list_requests") && names.contains(&"replay_request"), "{names:?}");
+
+        let call = json!({ "method": "POST", "url": "http://acme.test/login", "headers": [["X-Try", "1"]], "body": "u=admin" });
+        let Intent::Act { request } = to_intent(&map, "replay_request", "c1".into(), call).unwrap() else { panic!() };
+        let Action::Sandbox { action: SandboxAction::Replay { request: replay } } = &request.action else {
+            panic!("{request:?}")
+        };
+        assert_eq!((replay.method.as_str(), replay.url.as_str()), ("POST", "http://acme.test/login"));
+        assert_eq!(replay.headers, vec![("X-Try".to_string(), "1".to_string())]);
+        assert_eq!(replay.body, b"u=admin");
+
+        let Intent::Act { request } = to_intent(&map, "list_requests", "c2".into(), json!({})).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(request.action, Action::Sandbox { action: SandboxAction::Intercepted }));
     }
 
     #[test]

@@ -36,11 +36,50 @@ pub(crate) fn instructions(access: &NetworkAccess, isolated: bool) -> String {
     }
 }
 
+/// One paragraph for the agent's instructions about reaching the engagement's targets (Stage 19,
+/// #22), added only while an engagement is active (`engaged`). In-scope hosts are reachable as raw
+/// tubes and, when the sandbox runs one, through a scope-checked SOCKS proxy on `socks_port`; the
+/// intercepting proxy's captured web traffic can be listed and a request replayed. `None` when no
+/// engagement is active, so nothing is added to the instructions.
+pub(crate) fn targets(engaged: bool, socks_port: Option<u16>) -> Option<String> {
+    if !engaged {
+        return None;
+    }
+    let socks = match socks_port {
+        Some(port) => format!(
+            " A scope-checked SOCKS proxy listens on 127.0.0.1:{port}; drive other tools through it with \
+             proxychains (e.g. `proxychains -q nmap …`) to reach in-scope hosts, including web ones."
+        ),
+        None => String::new(),
+    };
+    Some(format!(
+        "Targets: an engagement is active, so its in-scope hosts are reachable from here. Each in-scope raw \
+         target is opened as a local tube on a `127.0.0.1` port (its number is shown in the session and under \
+         /targets), so `nc 127.0.0.1 <port>` or pwntools `remote(\"127.0.0.1\", <port>)` reach it \
+         directly.{socks} The intercepting web proxy captures requests and responses: use the intercept tools \
+         to list the captured web exchanges and to replay a request after mutating it. Only in-scope hosts are \
+         reachable; anything else is refused by the scope."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use breacher_contracts::DomainRule;
 
     use super::*;
+
+    #[test]
+    fn targets_are_described_only_while_engaged() {
+        assert_eq!(targets(false, Some(1080)), None, "no engagement: nothing added");
+        let with_socks = targets(true, Some(1080)).expect("engaged");
+        assert!(with_socks.contains("127.0.0.1:1080"), "{with_socks}");
+        assert!(with_socks.contains("proxychains"), "{with_socks}");
+        assert!(with_socks.contains("tube") && with_socks.contains("intercept"), "{with_socks}");
+        // Without a SOCKS proxy the tubes and intercept tools are still described.
+        let no_socks = targets(true, None).expect("engaged");
+        assert!(!no_socks.contains("SOCKS"), "{no_socks}");
+        assert!(no_socks.contains("tube") && no_socks.contains("intercept"), "{no_socks}");
+    }
 
     #[test]
     fn each_policy_is_described() {

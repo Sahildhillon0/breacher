@@ -344,6 +344,8 @@ pub(crate) enum Effect {
     Resume(SessionId),
     /// Read the stored engagements for the engagement screen.
     ListEngagements,
+    /// Ask the sandbox for the web exchanges its intercepting proxy captured (`/targets`, #22).
+    ListIntercepted,
     /// Store this engagement, then end the running session and start one that belongs to it.
     CreateEngagement(Box<Draft>),
     /// The same, for an engagement that is stored already.
@@ -515,6 +517,9 @@ pub(crate) struct App {
     pub(crate) network: NetworkPanel,
     /// The engagement's scope, shown read-only (`/scope`, #21).
     pub(crate) scope: crate::scope_view::ScopeView,
+    /// The engagement's target connections, shown read-only (`/targets`, #22): open tubes, the
+    /// SOCKS port, and captured web exchanges.
+    pub(crate) targets: crate::targets_view::TargetsView,
     /// The policy in force and where each rule came from (`ctrl+p`, #5).
     pub(crate) policy: PolicyView,
     /// The knowledge panel (`ctrl-k`, D-148), when open.
@@ -634,6 +639,7 @@ impl App {
             profile: None,
             network: NetworkPanel::default(),
             scope: crate::scope_view::ScopeView::default(),
+            targets: crate::targets_view::TargetsView::default(),
             policy: PolicyView::default(),
             knowledge: None,
             mcp_view: None,
@@ -748,6 +754,7 @@ impl App {
             || self.accounts.is_some()
             || self.network.open
             || self.scope.open
+            || self.targets.open
             || self.policy.open
             || self.knowledge.is_some()
             || self.mcp_view.is_some()
@@ -1827,6 +1834,9 @@ impl App {
         if self.scope.open {
             return self.scope_key(key);
         }
+        if self.targets.open {
+            return self.targets_key(key);
+        }
         if self.policy.open {
             return self.policy_key(key);
         }
@@ -2431,6 +2441,37 @@ impl App {
         Vec::new()
     }
 
+    /// The targets screen's keys: it is read-only, so esc closes it, pgup/pgdn scroll, and `r`
+    /// refreshes the captured web exchanges (#22).
+    fn targets_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.targets.open = false,
+            KeyCode::PageUp => self.targets.scroll = self.targets.scroll.saturating_sub(5),
+            KeyCode::PageDown => self.targets.scroll = self.targets.scroll.saturating_add(5),
+            KeyCode::Home => self.targets.scroll = 0,
+            KeyCode::Char('r') => return vec![Effect::ListIntercepted],
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// The web exchanges the sandbox's intercepting proxy captured arrived (`/targets`, #22), or
+    /// why they couldn't be read. URLs are secret-scrubbed before they are stored.
+    pub(crate) fn intercepted(&mut self, result: Result<Vec<breacher_contracts::HttpExchange>, String>) {
+        match result {
+            Ok(mut exchanges) => {
+                if let Some(scrubber) = self.scrubber.as_ref() {
+                    for exchange in &mut exchanges {
+                        exchange.url = scrubber.scrub(&exchange.url).text;
+                    }
+                }
+                self.targets.exchanges = exchanges;
+                self.targets.error = None;
+            }
+            Err(why) => self.targets.error = Some(why),
+        }
+    }
+
     /// The sandbox applied a network policy, or couldn't. A change is recorded in the session.
     pub(crate) fn network_set(&mut self, result: Result<NetworkPolicy, String>) -> Vec<Effect> {
         match result {
@@ -2602,6 +2643,13 @@ impl App {
                 self.scope.open = true;
                 self.scope.scroll = 0;
                 return Some(Vec::new());
+            }
+            "targets" | "proxy" => {
+                self.targets.open = true;
+                self.targets.scroll = 0;
+                self.targets.error = None;
+                // Fetch the captured web exchanges fresh each time the view opens.
+                return Some(vec![Effect::ListIntercepted]);
             }
             "mcp" => {
                 self.open_mcp();
@@ -5043,6 +5091,44 @@ pub(crate) mod tests {
         assert!(app.scope.open, "with no engagement it still opens, read-only");
         assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
         assert!(!app.scope.open);
+    }
+
+    #[test]
+    fn slash_targets_opens_the_view_fetches_exchanges_and_esc_closes_it() {
+        let mut app = App::new(false);
+        type_text(&mut app, "/targets");
+        // Opening asks the sandbox for the captured web exchanges.
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::ListIntercepted]);
+        assert!(app.targets.open, "with no engagement it still opens, read-only");
+        // `r` refreshes them; esc closes the view.
+        assert_eq!(app.handle_key(key(KeyCode::Char('r'))), vec![Effect::ListIntercepted]);
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.targets.open);
+    }
+
+    #[test]
+    fn captured_exchanges_are_scrubbed_before_they_are_stored() {
+        use breacher_contracts::{ExchangeId, HttpExchange, Timestamp};
+        let mut app = App::new(false);
+        app.scrubber = Some(Arc::new(Scrubber::with_key([7; 32])));
+        // A GitLab token is recognised by its format, so nothing has to be taught first.
+        let secret = "glpat-012345678901234567ab";
+        let exchange = HttpExchange {
+            id: ExchangeId::new("x1"),
+            method: "GET".into(),
+            url: format!("https://a.com/?token={secret}"),
+            request_headers: Vec::new(),
+            request_body: Vec::new(),
+            status: 200,
+            response_headers: Vec::new(),
+            response_body: Vec::new(),
+            at: Timestamp(0),
+        };
+        app.intercepted(Ok(vec![exchange]));
+        let stored = &app.targets.exchanges[0].url;
+        assert!(!stored.contains(secret), "the secret is scrubbed from the stored URL: {stored}");
+        app.intercepted(Err("no proxy".into()));
+        assert_eq!(app.targets.error.as_deref(), Some("no proxy"));
     }
 
     #[test]

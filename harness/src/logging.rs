@@ -189,6 +189,8 @@ fn action_kind(action: &Action) -> &'static str {
             breacher_contracts::SandboxActionKind::References => "references",
             breacher_contracts::SandboxActionKind::Hover => "hover",
             breacher_contracts::SandboxActionKind::RepoMap => "repo-map",
+            breacher_contracts::SandboxActionKind::Intercepted => "list-requests",
+            breacher_contracts::SandboxActionKind::Replay => "replay-request",
         },
         Action::Knowledge { action: KnowledgeAction::Call { .. } } => "knowledge-call",
         Action::Knowledge { action: KnowledgeAction::Record { .. } } => "knowledge-record",

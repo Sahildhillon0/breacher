@@ -143,7 +143,7 @@ fn context(messages: Vec<Message>) -> Context {
         instructions: "You are Breacher.".into(),
         primer: Primer::default(),
         messages,
-        sandbox_actions: SandboxActionKind::ALL.to_vec(),
+        sandbox_actions: SandboxActionKind::ALL.into_iter().filter(|k| !k.needs_proxy()).collect(),
         knowledge_tools: vec![ToolSpec {
             source: SourceId::new("notes"),
             name: "search".into(),

@@ -42,6 +42,7 @@ mod settings;
 mod setup;
 #[cfg(test)]
 mod stress;
+mod targets_view;
 mod terminal;
 #[cfg(target_os = "linux")]
 mod toolkit;
