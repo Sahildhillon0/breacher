@@ -836,7 +836,7 @@ async fn session_services(
                     .collect::<Vec<_>>()
                     .join(", "),
             );
-            let skills = Arc::new(breacher_knowledge::Skills::discover(folders));
+            let skills = Arc::new(breacher_knowledge::Skills::discover_with_shipped(folders));
             // A skills source the config turns off isn't listed either: a listing without the
             // `load` tool would only invite calls that can't work (D-148).
             if config.knowledge("skills").is_none_or(|source| source.enabled) {
