@@ -20,8 +20,9 @@ use futures::channel::oneshot;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 
 use breacher_contracts::{
-    AccountRef, AccountUsage, ActionRecord, Content, Engagement, EngagementId, Message, NewEngagement, NewSession,
-    Role, SearchHit, SessionId, SessionInfo, SessionRecord, Store, StoreError, Timestamp, UsageRecord, WorkspaceInfo,
+    AccountRef, AccountUsage, ActionRecord, Content, Engagement, EngagementId, EvidenceId, EvidenceItem, EvidenceKind,
+    Message, NewEngagement, NewEvidence, NewSession, Role, SearchHit, SessionId, SessionInfo, SessionRecord, Store,
+    StoreError, Timestamp, UsageRecord, WorkspaceInfo,
 };
 
 /// How long a write waits for another Breacher instance holding the database.
@@ -94,6 +95,19 @@ const MIGRATIONS: &[&str] = &[
     // 4: the engagement a session works on; NULL for an ordinary one, and for every older one.
     "
     ALTER TABLE sessions ADD COLUMN engagement_id TEXT REFERENCES engagements (id);
+    ",
+    // 5: an engagement's evidence set (Stage 21, #24/#25). The EvidenceKind is JSON in `body`; the
+    //    random id, engagement and time are columns. `seq` gives append order, like messages and
+    //    actions, so the index loads an engagement's set oldest-first.
+    "
+    CREATE TABLE evidence (
+        seq           INTEGER PRIMARY KEY AUTOINCREMENT,  -- append order
+        id            TEXT NOT NULL UNIQUE,               -- the random EvidenceId
+        engagement_id TEXT NOT NULL REFERENCES engagements (id),
+        at            INTEGER NOT NULL,                   -- ms since the epoch
+        body          TEXT NOT NULL                       -- the EvidenceKind as JSON
+    );
+    CREATE INDEX evidence_by_engagement ON evidence (engagement_id, seq);
     ",
 ];
 
@@ -327,6 +341,13 @@ fn timestamp(value: i64) -> Timestamp {
 
 fn millis(at: Timestamp) -> i64 {
     i64::try_from(at.0).unwrap_or(i64::MAX)
+}
+
+/// Milliseconds since the epoch, for an evidence item's capture time (its `at` is assigned by the
+/// store, which [`NewEvidence`] does not carry).
+fn now_millis() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// One `sessions` row, its columns as in [`SESSION_COLUMNS`].
@@ -691,6 +712,55 @@ impl Store for SqliteStore {
                 return Err(StoreError::EngagementNotFound(id));
             }
             Ok(())
+        })
+        .await
+    }
+
+    async fn append_evidence(&self, new: NewEvidence) -> Result<EvidenceItem, StoreError> {
+        let NewEvidence { engagement, kind } = new;
+        let body = serde_json::to_string(&kind).map_err(json_err)?;
+        let at = Timestamp(u64::try_from(now_millis()).unwrap_or_default());
+        self.call(move |conn| {
+            conn.query_row("SELECT 1 FROM engagements WHERE id = ?1", [engagement.as_str()], |_| Ok(()))
+                .optional()
+                .map_err(backend)?
+                .ok_or_else(|| StoreError::EngagementNotFound(engagement.clone()))?;
+            // The id comes from the database, like an engagement's, so two users never share one.
+            let id: String = conn
+                .query_row(
+                    "INSERT INTO evidence (id, engagement_id, at, body)
+                     VALUES (lower(hex(randomblob(8))), ?1, ?2, ?3) RETURNING id",
+                    params![engagement.as_str(), millis(at), body],
+                    |row| row.get(0),
+                )
+                .map_err(backend)?;
+            Ok(EvidenceItem { id: EvidenceId::new(id), engagement, kind, at })
+        })
+        .await
+    }
+
+    async fn load_evidence(&self, engagement: &EngagementId) -> Result<Vec<EvidenceItem>, StoreError> {
+        let engagement = engagement.clone();
+        self.call(move |conn| {
+            let mut query = conn
+                .prepare("SELECT id, at, body FROM evidence WHERE engagement_id = ?1 ORDER BY seq")
+                .map_err(backend)?;
+            let rows = query
+                .query_map([engagement.as_str()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+                })
+                .map_err(backend)?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, at, body) = row.map_err(backend)?;
+                out.push(EvidenceItem {
+                    id: EvidenceId::new(id),
+                    engagement: engagement.clone(),
+                    kind: serde_json::from_str::<EvidenceKind>(&body).map_err(json_err)?,
+                    at: timestamp(at),
+                });
+            }
+            Ok(out)
         })
         .await
     }

@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, ApprovalPort, Asking, Brain, BrainError, BrainEvent,
-    BrainInfo, BrainStream, CheckpointId, Context, Diagnostic, EntryState, Event, EventSink, FileChange, Intent, JobId,
-    Knowledge, KnowledgeAction, KnowledgeEntry, KnowledgeError, Message, NetworkAccess, NewSession, Observation,
-    Outcome, Plan, PlanStep, PlanVerdict, Position, Primer, PrimerSection, ProviderId, Range, Sandbox, SandboxAction,
-    SandboxActionKind, SandboxCapabilities, SandboxError, SandboxEvent, SearchHit, SessionId, SessionInfo,
-    SessionRecord, Severity, SourceId, SourceInfo, SourceStatus, Store, StoreError, Timestamp, ToolSpec, Usage,
-    Verdict, WorkspaceDiff, WorkspaceInfo,
+    BrainInfo, BrainStream, CheckpointId, Context, Diagnostic, EntryState, Event, EventSink, EvidenceId, EvidenceItem,
+    FileChange, Intent, JobId, Knowledge, KnowledgeAction, KnowledgeEntry, KnowledgeError, Message, NetworkAccess,
+    NewEvidence, NewSession, Observation, Outcome, Plan, PlanStep, PlanVerdict, Position, Primer, PrimerSection,
+    ProviderId, Range, Sandbox, SandboxAction, SandboxActionKind, SandboxCapabilities, SandboxError, SandboxEvent,
+    SearchHit, SessionId, SessionInfo, SessionRecord, Severity, SourceId, SourceInfo, SourceStatus, Store, StoreError,
+    Timestamp, ToolSpec, Usage, Verdict, WorkspaceDiff, WorkspaceInfo,
 };
 use breacher_controller::scrub::Scrubber;
 use breacher_controller::{Command, Controller, ControllerConfig};
@@ -453,11 +453,17 @@ impl Sandbox for FakeSandbox {
 pub struct MemoryStore {
     pub sessions: Mutex<Vec<SessionRecord>>,
     pub usage: Mutex<Vec<(breacher_contracts::SessionId, breacher_contracts::UsageRecord)>>,
+    pub evidence: Mutex<Vec<EvidenceItem>>,
 }
 
 impl MemoryStore {
     pub fn record(&self) -> SessionRecord {
         self.sessions.lock().unwrap()[0].clone()
+    }
+
+    /// The evidence recorded so far, in order.
+    pub fn evidence(&self) -> Vec<EvidenceItem> {
+        self.evidence.lock().unwrap().clone()
     }
 }
 
@@ -541,6 +547,25 @@ impl Store for MemoryStore {
         Ok(breacher_contracts::AccountUsage::per_account(
             usage.iter().filter(|(session, _)| session == id).map(|(_, record)| record),
         ))
+    }
+
+    async fn append_evidence(&self, new: NewEvidence) -> Result<EvidenceItem, StoreError> {
+        let mut evidence = self.evidence.lock().unwrap();
+        let item = EvidenceItem {
+            id: EvidenceId::new(format!("e{}", evidence.len() + 1)),
+            engagement: new.engagement,
+            kind: new.kind,
+            at: Timestamp(0),
+        };
+        evidence.push(item.clone());
+        Ok(item)
+    }
+
+    async fn load_evidence(
+        &self,
+        engagement: &breacher_contracts::EngagementId,
+    ) -> Result<Vec<EvidenceItem>, StoreError> {
+        Ok(self.evidence.lock().unwrap().iter().filter(|e| &e.engagement == engagement).cloned().collect())
     }
 }
 
