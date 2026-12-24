@@ -1148,6 +1148,83 @@ async fn capture_poc(
     Ok(format!("Captured a PoC from {count} request(s): {summary}. See it in /evidence."))
 }
 
+/// Appends a free-text note to the engagement's evidence set, so a later `/report` can cite it
+/// (`/note`, Stage 21, #25). The note is scrubbed of the user's own secrets before it is stored.
+async fn add_note(
+    store: &dyn Store,
+    scrubber: Option<Arc<breacher_controller::scrub::Scrubber>>,
+    engagement: breacher_contracts::EngagementId,
+    text: &str,
+) -> Result<String, String> {
+    let text = match scrubber.as_ref() {
+        Some(scrubber) => scrubber.scrub(text).text,
+        None => text.to_string(),
+    };
+    let new = breacher_contracts::NewEvidence { engagement, kind: breacher_contracts::EvidenceKind::Note { text } };
+    store.append_evidence(new).await.map_err(|err| err.to_string())?;
+    Ok("Noted. It is in the evidence set, and /report will cite it.".to_string())
+}
+
+/// Builds the engagement's evidence report and writes it as Markdown under `reports_dir`, returning
+/// where it went (`/report`, Stage 21, #25). The evidence is already stored scrubbed (D-074); this
+/// only reads and formats it.
+async fn write_report(
+    store: &dyn Store,
+    scrubber: Option<Arc<breacher_controller::scrub::Scrubber>>,
+    engagement: &Engagement,
+) -> Result<String, String> {
+    let items = store.load_evidence(&engagement.id).await.map_err(|err| err.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| breacher_contracts::Timestamp(u64::try_from(d.as_millis()).unwrap_or(u64::MAX)))
+        .unwrap_or(breacher_contracts::Timestamp(0));
+    let mut markdown = crate::report::build(engagement, &items, now);
+    // A backstop: the engagement's title and targets are stored scrubbed, but scrub the whole draft
+    // too, as the audit export does, so no secret can reach the file (D-074).
+    if let Some(scrubber) = scrubber.as_ref() {
+        markdown = scrubber.scrub(&markdown).text;
+    }
+    let dir = paths::reports_dir().ok_or("no data directory to write the report in")?;
+    let stem = format!("{}-{}", slug(&engagement.title), compact(now.0));
+    let count = items.len();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|err| format!("could not create {}: {err}", dir.display()))?;
+        let path = dir.join(format!("{stem}.md"));
+        std::fs::write(&path, markdown).map_err(|err| format!("could not write {}: {err}", path.display()))?;
+        Ok(format!("Wrote the report ({count} evidence item(s)) to {}. Review it before sharing it.", path.display()))
+    })
+    .await
+    .unwrap_or_else(|err| Err(format!("writing the report failed: {err}")))
+}
+
+/// An engagement title as a file-name slug: lowercase, ASCII alphanumerics kept, every other run
+/// becomes one dash, trimmed. Empty titles fall back to `report`.
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            out.extend(c.to_lowercase());
+            dash = false;
+        } else {
+            dash = true;
+        }
+    }
+    let out: String = out.chars().take(60).collect();
+    if out.is_empty() { "report".to_string() } else { out }
+}
+
+/// Milliseconds since the epoch as `YYYYMMDDTHHMMSSmmm`, for a file's name (Windows allows no `:`).
+fn compact(ms: u64) -> String {
+    let digits: String =
+        crate::sessions::stamp(breacher_contracts::Timestamp(ms)).chars().filter(char::is_ascii_digit).collect();
+    let (day, time) = digits.split_at(digits.len().saturating_sub(6));
+    format!("{day}T{time}{:03}", ms % 1000)
+}
+
 /// The engagement to start a session for.
 enum Engage {
     New(Box<Draft>),
@@ -2845,6 +2922,20 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                     }
                     None => produced_now(&mut tab.app, UiEvent::PocCaptured(Err("choose where to work first".into()))),
                 },
+                Effect::WriteReport(engagement) => {
+                    let (store, ui_tx, scrubber) = (store.clone(), ui_tx.clone(), tab.app.scrubber.clone());
+                    tokio::spawn(async move {
+                        let result = write_report(store.as_ref(), scrubber, &engagement).await;
+                        let _ = ui_tx.send(UiEvent::ReportWritten(result));
+                    });
+                }
+                Effect::AddNote { engagement, text } => {
+                    let (store, ui_tx, scrubber) = (store.clone(), ui_tx.clone(), tab.app.scrubber.clone());
+                    tokio::spawn(async move {
+                        let result = add_note(store.as_ref(), scrubber, engagement, &text).await;
+                        let _ = ui_tx.send(UiEvent::NoteAdded(result));
+                    });
+                }
                 Effect::CreateEngagement(draft) => {
                     engage(tab, Engage::New(draft), models.as_deref(), &store, &config, &mut endings).await;
                 }
@@ -3300,6 +3391,8 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
         UiEvent::EvidenceListed(result) => app.evidence_listed(result),
         UiEvent::FlagSubmitted(result) => app.flag_submitted(result),
         UiEvent::PocCaptured(result) => app.poc_captured(result),
+        UiEvent::ReportWritten(result) => app.report_written(result),
+        UiEvent::NoteAdded(result) => app.note_added(result),
         UiEvent::SessionsFound { query, result } => app.sessions_found(&query, result),
         UiEvent::Replayed(result) => app.replayed(result),
         UiEvent::Exported(result) => app.exported(result),

@@ -63,6 +63,11 @@ pub(crate) fn exports_dir() -> Option<PathBuf> {
     data_dir(Platform::current(), &|name| std::env::var_os(name)).map(|dir| dir.join("breacher").join("exports"))
 }
 
+/// Where evidence reports are written (`/report`, #25, Stage 21): `<data dir>/breacher/reports`.
+pub(crate) fn reports_dir() -> Option<PathBuf> {
+    data_dir(Platform::current(), &|name| std::env::var_os(name)).map(|dir| dir.join("breacher").join("reports"))
+}
+
 /// The marker that the tools wizard has been shown once (`/tools`, Stage 20):
 /// `<data dir>/breacher/tools-wizard-seen`. Its presence stops the first-run auto-open. The wizard
 /// auto-opens on Linux only, so this is unused elsewhere.
@@ -247,6 +252,13 @@ mod tests {
     fn logs_live_under_breacher() {
         if let Some(dir) = log_dir() {
             assert!(dir.ends_with(Path::new("breacher").join("logs")));
+        }
+    }
+
+    #[test]
+    fn reports_live_under_breacher() {
+        if let Some(dir) = reports_dir() {
+            assert!(dir.ends_with(Path::new("breacher").join("reports")));
         }
     }
 }

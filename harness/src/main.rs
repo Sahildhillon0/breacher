@@ -36,6 +36,7 @@ mod ports;
 mod profile_view;
 mod providers;
 mod replay;
+mod report;
 mod safe;
 mod scope_view;
 mod serve;

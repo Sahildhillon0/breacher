@@ -1564,6 +1564,8 @@ pub(crate) mod tests {
                 | UiEvent::EvidenceListed(_)
                 | UiEvent::FlagSubmitted(_)
                 | UiEvent::PocCaptured(_)
+                | UiEvent::ReportWritten(_)
+                | UiEvent::NoteAdded(_)
                 | UiEvent::Replayed(_)
                 | UiEvent::Exported(_)
                 | UiEvent::UndoDiff { .. }

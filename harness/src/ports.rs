@@ -66,6 +66,10 @@ pub(crate) enum UiEvent {
     FlagSubmitted(Result<crate::evidence_view::SubmitReport, String>),
     /// A PoC was captured and recorded (`/poc`, #24), with a message to show, or why not.
     PocCaptured(Result<String, String>),
+    /// An evidence report was built and written (`/report`, #25), with where it went, or why not.
+    ReportWritten(Result<String, String>),
+    /// A note was appended to the evidence set (`/note`, #25), with a message to show, or why not.
+    NoteAdded(Result<String, String>),
     /// Transcript matches for the session list's query, or why not.
     SessionsFound { query: String, result: Result<Vec<breacher_contracts::SearchHit>, String> },
     /// A stored session for the replay, or why it can't be read.
