@@ -2549,8 +2549,27 @@ impl Controller {
             }
             new_flags.push(value);
         }
+        if new_flags.is_empty() {
+            return;
+        }
+        // Dedupe against flags already in the store, not just this controller's in-memory set: a
+        // worker and the lead share one engagement but have separate sets, so a flag a worker saved
+        // and then reported back would otherwise be recorded a second time.
+        let in_store: std::collections::HashSet<String> = match self.store.load_evidence(&engagement).await {
+            Ok(items) => items
+                .into_iter()
+                .filter_map(|item| match item.kind {
+                    EvidenceKind::Flag { value } => Some(value),
+                    _ => None,
+                })
+                .collect(),
+            Err(_) => std::collections::HashSet::new(),
+        };
         for value in new_flags {
             self.flags_found.insert(value.clone());
+            if in_store.contains(&value) {
+                continue;
+            }
             let kind = EvidenceKind::Flag { value: value.clone() };
             match self.store.append_evidence(NewEvidence { engagement: engagement.clone(), kind }).await {
                 Ok(_) => self.notes.push(format!(

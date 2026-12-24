@@ -241,7 +241,7 @@ pub(crate) const RECOMMENDED: &[Recommended] = &[
         name: "shodan",
         group: Group::Osint,
         description: "Shodan: hosts, services and exposure for an IP or domain.",
-        source: "https://github.com/w0h1v/mcp-shodan",
+        source: "https://www.npmjs.com/package/@burtthecoder/mcp-shodan",
         launch: Launch::Stdio { command: "npx", args: &["-y", "@burtthecoder/mcp-shodan"] },
         keys: &["SHODAN_API_KEY"],
         needs_key: true,
@@ -308,7 +308,7 @@ pub(crate) const RECOMMENDED: &[Recommended] = &[
         needs_key: false,
         command_exec: true,
         official: false,
-        needs: "the server installed (`apt install mcp-kali-server`, or git + pip); see the repo.",
+        needs: "clone and run the server from its repo (git + python); see the repo for setup.",
     },
 ];
 
@@ -356,8 +356,16 @@ impl Enabled {
 fn present_sections(text: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("[mcp.").and_then(|r| r.strip_suffix(']')) {
+        let mut trimmed = line.trim();
+        if !trimmed.starts_with('[') {
+            continue;
+        }
+        // Drop any inline comment after the closing bracket, and tolerate whitespace inside it.
+        if let Some(close) = trimmed.find(']') {
+            trimmed = &trimmed[..=close];
+        }
+        let inside = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
+        if let Some(rest) = inside.strip_prefix("mcp.") {
             // `rest` is `name` or `name.credentials`; the server name is up to the first dot.
             let name = rest.split('.').next().unwrap_or("").trim();
             if !name.is_empty() {
@@ -506,6 +514,14 @@ mod tests {
     use super::*;
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn present_sections_tolerates_comments_and_inner_whitespace() {
+        let text = "[mcp.burp] # my proxy\n[ mcp.zap ]\n[mcp.semgrep.credentials]\n[other]\n";
+        let present = present_sections(text);
+        assert!(present.contains("burp") && present.contains("zap") && present.contains("semgrep"));
+        assert!(!present.contains("other"));
+    }
 
     fn temp_file(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

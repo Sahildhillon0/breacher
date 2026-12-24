@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const REPO: &str = "Sahildhillon0/breacher-harness";
+const REPO: &str = "Sahildhillon0/breacher";
 /// How long a check's answer is used before asking again.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the background check may take.

@@ -103,7 +103,7 @@ pub const OPENCODE_GO_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 /// OpenRouter's API.
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 /// The app URL sent to OpenRouter (its `HTTP-Referer` attribution header).
-const BREACHER_URL: &str = "https://github.com/Sahildhillon0/breacher-harness";
+const BREACHER_URL: &str = "https://github.com/Sahildhillon0/breacher";
 
 impl OpenAiCompatConfig {
     /// Defaults sized for local models: a 32k window and 4k output.

@@ -835,7 +835,7 @@ async fn openrouter_gets_the_signed_in_key_its_url_and_attribution_headers() {
     assert_eq!(sent.url, "https://openrouter.ai/api/v1/chat/completions");
     assert_eq!(sent.authorization.as_deref(), Some(format!("Bearer {OPENROUTER_TOKEN}").as_str()));
     let header = |name: &str| sent.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
-    assert_eq!(header("http-referer").as_deref(), Some("https://github.com/Sahildhillon0/breacher-harness"));
+    assert_eq!(header("http-referer").as_deref(), Some("https://github.com/Sahildhillon0/breacher"));
     assert_eq!(header("x-openrouter-title").as_deref(), Some("Breacher"));
     assert!(sent.headers.iter().all(|(_, v)| !v.contains(OPENROUTER_TOKEN)), "the key is only in authorization");
     let usage = items.into_iter().filter_map(Result::ok).find_map(|e| match e {

@@ -516,6 +516,11 @@ async fn read_chunked<S: AsyncRead + Unpin>(stream: &mut S, body: &mut Vec<u8>) 
         };
         let size_text = std::str::from_utf8(&raw[at..line_end]).unwrap_or("").split(';').next().unwrap_or("").trim();
         let size = usize::from_str_radix(size_text, 16).map_err(|_| "a bad chunk size".to_string())?;
+        // Reject an oversize chunk before any arithmetic, so a huge declared size can't wrap the
+        // `out.len() + size` / `at + size + 2` checks below and panic on the slice.
+        if size > MAX_BODY {
+            return Err("the body is too large to intercept".into());
+        }
         at = line_end + 2;
         if size == 0 {
             break;

@@ -388,7 +388,7 @@ impl Shared {
         }
         let time = Timestamp(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
         let mut req = Request { owner, started: Instant::now(), time, host, port, method: None, url: None };
-        let (_host, mut upstream, _in_scope) = match self.open(&policy, &mut req, None).await {
+        let (_host, mut upstream, _in_scope) = match self.open(&policy, &mut req, None, true).await {
             Ok(opened) => opened,
             Err((_status, why)) => return self.log(req, 0, 0, NetResult::Blocked { reason: why }),
         };
@@ -450,7 +450,7 @@ impl Shared {
     async fn tunnel(&self, policy: &NetworkPolicy, mut req: Request, mut client: UnixStream, early: Vec<u8>) {
         // CONNECT carries no visible path, so the scope sees `None` (a `path_prefix` rule only
         // governs plain HTTP).
-        let (host, mut upstream, in_scope) = match self.open(policy, &mut req, None).await {
+        let (host, mut upstream, in_scope) = match self.open(policy, &mut req, None, false).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -532,7 +532,7 @@ impl Shared {
                 return self.log(req, 0, 0, NetResult::Blocked { reason: why });
             }
         };
-        let (host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path)).await {
+        let (host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path), false).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -580,7 +580,7 @@ impl Shared {
         let Some(intercept) = self.intercept.clone() else {
             return self.log(req, 0, 0, NetResult::Allowed);
         };
-        let (_host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path)).await {
+        let (_host, upstream, _in_scope) = match self.open(policy, &mut req, Some(path), false).await {
             Ok(opened) => opened,
             Err((status, why)) => return self.block(&mut client, req, status, why).await,
         };
@@ -614,6 +614,7 @@ impl Shared {
         policy: &NetworkPolicy,
         req: &mut Request,
         path: Option<&str>,
+        require_in_scope: bool,
     ) -> Result<(Host, TcpStream, bool), (u16, String)> {
         let host = Host::parse(&req.host).ok_or((400, format!("`{}` isn't a host", req.host)))?;
         req.host = host.shown();
@@ -629,6 +630,12 @@ impl Shared {
                 tracing::debug!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: in scope, allowed");
             }
             other => {
+                // A raw tube or SOCKS connection is for a target, so it is in-scope only (#22): an
+                // unlisted (or no-scope) host is refused rather than deferred to the network policy,
+                // unlike the HTTP proxy, which also carries dependency fetches.
+                if require_in_scope {
+                    return Err((403, format!("{} is not in scope for this engagement", req.host)));
+                }
                 if other == Some(ScopeDecision::Unlisted) {
                     tracing::debug!(target: "breacher_sandbox", host = %req.host, port = req.port, "scope: unlisted, deferring to the network policy");
                 }

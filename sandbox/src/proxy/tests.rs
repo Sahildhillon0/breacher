@@ -453,6 +453,18 @@ async fn a_raw_tube_to_an_out_of_scope_target_is_blocked() {
     assert!(rig.received.try_recv().is_err(), "nothing was sent upstream");
 }
 
+#[tokio::test]
+async fn a_raw_tube_to_an_unlisted_host_is_refused_even_under_open() {
+    // Open policy would let the HTTP proxy reach an unlisted host, but a tube is for a target and so
+    // is in-scope only (#22): an unlisted host is refused, not deferred to the policy.
+    let mut rig = rig(NetworkPolicy::Open).await;
+    rig.proxy.set_scope(Some(scope(&["allowed.test"], &[], None)));
+    let mut client = rig.connect_tube("fg", "other.test", 443, b"ping").await;
+    assert_eq!(answer(&mut client).await, "", "nothing comes back; an unlisted tube is refused");
+    assert!(blocked(&rig.logged().await).contains("not in scope"));
+    assert!(rig.received.try_recv().is_err(), "nothing was sent upstream");
+}
+
 #[test]
 fn a_token_bucket_bursts_then_spaces_requests_and_resets_when_idle() {
     let t0 = Instant::now();

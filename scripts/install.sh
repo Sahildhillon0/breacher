@@ -1,17 +1,17 @@
 #!/bin/sh
 # Installs Breacher on macOS or Linux from its GitHub release (D-187):
-#   curl -fsSL https://github.com/Sahildhillon0/breacher-harness/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/Sahildhillon0/breacher/releases/latest/download/install.sh | sh
 # Downloads the archive for this OS and CPU, checks it against the release's SHA256SUMS, and puts
 # breacher (and its sandbox daemons) in ~/.local/bin, or BREACHER_INSTALL_DIR. BREACHER_VERSION picks a
 # release (e.g. 0.1.0); the latest by default. BREACHER_RELEASES_URL replaces
-# https://github.com/Sahildhillon0/breacher-harness/releases (a mirror, or a test server; it then needs
+# https://github.com/Sahildhillon0/breacher/releases (a mirror, or a test server; it then needs
 # BREACHER_VERSION). Needs curl or wget, tar, and sha256sum or shasum.
 #
 # Everything is in main, called on the last line: a download cut short runs nothing.
 
 set -eu
 
-repo="Sahildhillon0/breacher-harness"
+repo="Sahildhillon0/breacher"
 
 say() { printf 'breacher: %s\n' "$*"; }
 fail() {
