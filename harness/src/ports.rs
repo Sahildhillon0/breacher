@@ -59,6 +59,13 @@ pub(crate) enum UiEvent {
     /// The web exchanges the sandbox's intercepting proxy captured, for the targets view
     /// (`/targets`, #22), or why they couldn't be read.
     Intercepted(Result<Vec<breacher_contracts::HttpExchange>, String>),
+    /// An engagement's evidence set, for the evidence screen (`/evidence`, #24/#25), or why not.
+    EvidenceListed(Result<Vec<breacher_contracts::EvidenceItem>, String>),
+    /// The recognised flags and what POSTing one said, for the flag submission (`/submit`, #24), or
+    /// why the evidence couldn't be read or the flag couldn't be submitted.
+    FlagSubmitted(Result<crate::evidence_view::SubmitReport, String>),
+    /// A PoC was captured and recorded (`/poc`, #24), with a message to show, or why not.
+    PocCaptured(Result<String, String>),
     /// Transcript matches for the session list's query, or why not.
     SessionsFound { query: String, result: Result<Vec<breacher_contracts::SearchHit>, String> },
     /// A stored session for the replay, or why it can't be read.
