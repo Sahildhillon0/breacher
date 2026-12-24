@@ -513,6 +513,8 @@ pub(crate) struct App {
     pub(crate) profile: Option<ProfileView>,
     /// The network settings (`ctrl+n`) and the recent requests.
     pub(crate) network: NetworkPanel,
+    /// The engagement's scope, shown read-only (`/scope`, #21).
+    pub(crate) scope: crate::scope_view::ScopeView,
     /// The policy in force and where each rule came from (`ctrl+p`, #5).
     pub(crate) policy: PolicyView,
     /// The knowledge panel (`ctrl-k`, D-148), when open.
@@ -631,6 +633,7 @@ impl App {
             accounts: None,
             profile: None,
             network: NetworkPanel::default(),
+            scope: crate::scope_view::ScopeView::default(),
             policy: PolicyView::default(),
             knowledge: None,
             mcp_view: None,
@@ -744,6 +747,7 @@ impl App {
             || self.profile.is_some()
             || self.accounts.is_some()
             || self.network.open
+            || self.scope.open
             || self.policy.open
             || self.knowledge.is_some()
             || self.mcp_view.is_some()
@@ -1820,6 +1824,9 @@ impl App {
         if self.network.open {
             return self.network_key(key);
         }
+        if self.scope.open {
+            return self.scope_key(key);
+        }
         if self.policy.open {
             return self.policy_key(key);
         }
@@ -2412,6 +2419,18 @@ impl App {
         }
     }
 
+    /// The scope screen's keys: it is read-only, so esc closes it and pgup/pgdn scroll (#21).
+    fn scope_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.scope.open = false,
+            KeyCode::PageUp => self.scope.scroll = self.scope.scroll.saturating_sub(5),
+            KeyCode::PageDown => self.scope.scroll = self.scope.scroll.saturating_add(5),
+            KeyCode::Home => self.scope.scroll = 0,
+            _ => {}
+        }
+        Vec::new()
+    }
+
     /// The sandbox applied a network policy, or couldn't. A change is recorded in the session.
     pub(crate) fn network_set(&mut self, result: Result<NetworkPolicy, String>) -> Vec<Effect> {
         match result {
@@ -2577,6 +2596,11 @@ impl App {
             "net" => {
                 self.network.open = true;
                 self.network.error = None;
+                return Some(Vec::new());
+            }
+            "scope" => {
+                self.scope.open = true;
+                self.scope.scroll = 0;
                 return Some(Vec::new());
             }
             "mcp" => {
@@ -5009,6 +5033,16 @@ pub(crate) mod tests {
         for part in ["/plan", "/net", "/undo", "/index", "$ARGUMENTS"] {
             assert!(help.text.contains(part), "{part} in {}", help.text);
         }
+    }
+
+    #[test]
+    fn slash_scope_opens_the_scope_view_and_esc_closes_it() {
+        let mut app = App::new(false);
+        type_text(&mut app, "/scope");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.scope.open, "with no engagement it still opens, read-only");
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.scope.open);
     }
 
     #[test]

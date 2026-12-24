@@ -404,7 +404,7 @@ fn category_name(category: Category) -> &'static str {
     }
 }
 
-fn rule_text(rule: &ScopeRule) -> String {
+pub(crate) fn rule_text(rule: &ScopeRule) -> String {
     let ports = rule.ports.iter().flatten().map(|port| format!(":{port}")).collect::<String>();
     format!("{}{ports}{}", rule.host, rule.path_prefix.as_deref().unwrap_or_default())
 }
@@ -466,10 +466,46 @@ pub(crate) fn brief(engagement: &Engagement) -> String {
         }
     }
     text.push_str(
-        " Breacher does not enforce these limits yet, so keeping to them is up to you: when you aren't sure something is \
-         allowed, ask the user first.",
+        " Breacher enforces the network scope: a connection to a host that isn't in scope is blocked, and requests to a \
+         target are throttled to any rate above. Not disrupting a service or destroying or exposing other people's data \
+         is still up to you; when you aren't sure something is allowed, ask the user first.",
     );
     text
+}
+
+/// The network scope the sandbox enforces for an engagement (#21): a bounty's authored scope, or
+/// for a CTF a scope built from its network targets so work stays on the challenge's box. `None`
+/// when there is nothing networked to confine (a file-only CTF).
+pub(crate) fn enforced_scope(engagement: &Engagement) -> Option<Scope> {
+    match &engagement.kind {
+        EngagementKind::Bounty { .. } => (!engagement.scope.in_scope.is_empty()).then(|| engagement.scope.clone()),
+        EngagementKind::Ctf { .. } => {
+            let in_scope: Vec<ScopeRule> = engagement.targets.iter().filter_map(target_rule).collect();
+            (!in_scope.is_empty()).then(|| Scope { in_scope, ..Scope::empty() })
+        }
+    }
+}
+
+/// A scope rule for a CTF network target, or `None` for a local file.
+fn target_rule(target: &Target) -> Option<ScopeRule> {
+    match &target.kind {
+        TargetKind::File { .. } => None,
+        TargetKind::Remote { host, port, .. } => {
+            Some(ScopeRule { host: host.clone(), ports: Some(vec![*port]), path_prefix: None })
+        }
+        TargetKind::Url { url } => {
+            let rest = url.split_once("://").map_or(url.as_str(), |(_, after)| after);
+            let authority = rest.split('/').next().unwrap_or("").trim();
+            if authority.is_empty() {
+                return None;
+            }
+            let (host, ports) = match authority.split_once(':') {
+                Some((host, port)) => (host.to_string(), port.parse::<u16>().ok().map(|port| vec![port])),
+                None => (authority.to_string(), None),
+            };
+            Some(ScopeRule { host, ports, path_prefix: None })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -560,6 +596,21 @@ mod tests {
     }
 
     #[test]
+    fn enforced_scope_uses_bounty_scope_and_builds_one_from_ctf_targets() {
+        let bounty = engagement(created(fill(true, &["acme", "idor", "api.acme.com, *.acme.com", "", "10", ""]).1));
+        let scope = enforced_scope(&bounty).expect("a bounty's scope is enforced");
+        assert!(scope.in_scope.iter().any(|r| r.host == "api.acme.com"));
+
+        let ctf = engagement(created(
+            fill(false, &["baby", "", "chall.bin, nc ctf.example 1337, https://web.ctf:8080/x", r"CTF\{.*\}"]).1,
+        ));
+        let scope = enforced_scope(&ctf).expect("a CTF with network targets gets a scope");
+        assert!(scope.in_scope.iter().any(|r| r.host == "ctf.example" && r.ports == Some(vec![1337])));
+        assert!(scope.in_scope.iter().any(|r| r.host == "web.ctf" && r.ports == Some(vec![8080])));
+        assert_eq!(scope.in_scope.len(), 2, "the local file target contributes no rule");
+    }
+
+    #[test]
     fn what_is_wrong_is_said_and_its_field_chosen() {
         let bounty = |scope: &str, rate: &str| fill(true, &["t", "", scope, "", rate, ""]);
         for ((view, key), field, why) in [
@@ -605,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_is_told_the_limits_and_that_nothing_enforces_them() {
+    fn the_agent_is_told_the_scope_and_that_the_network_is_enforced() {
         let values = ["acme", "", "api.acme.com:8443/v1", "blog.acme.com", "5", "No testing at night."];
         let told = brief(&engagement(created(fill(true, &values).1)));
         for part in [
@@ -614,12 +665,14 @@ mod tests {
             "Out of scope, even where a rule above covers it:\n- blog.acme.com",
             "at most 5 requests per second",
             "No testing at night.",
-            "does not enforce these limits yet",
+            "enforces the network scope",
         ] {
             assert!(told.contains(part), "missing {part:?}: {told}");
         }
         let told = brief(&engagement(created(fill(false, &["baby", "", "a.bin, host:80", r"F\{x\}"]).1)));
-        for part in ["CTF · web", "the file a.bin", "the TCP service at host port 80", r"F\{x\}", "does not enforce"] {
+        for part in
+            ["CTF · web", "the file a.bin", "the TCP service at host port 80", r"F\{x\}", "enforces the network scope"]
+        {
             assert!(told.contains(part), "missing {part:?}: {told}");
         }
     }

@@ -35,6 +35,7 @@ mod profile_view;
 mod providers;
 mod replay;
 mod safe;
+mod scope_view;
 mod serve;
 mod sessions;
 mod settings;
