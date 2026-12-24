@@ -217,6 +217,34 @@ pub trait Sandbox: Send + Sync {
         let _ = scope;
     }
 
+    /// Opens a raw tube to an in-scope target (Stage 19, #22): a `127.0.0.1` port inside the sandbox
+    /// that forwards to `target`, so `nc`/pwntools reach it. Checked against the scope (#21) before
+    /// it opens and logged. The default, for backends without target tubes, is
+    /// [`SandboxError::Unsupported`].
+    async fn open_tube(&self, target: crate::TubeTarget) -> Result<crate::TubeInfo, SandboxError> {
+        let _ = target;
+        Err(SandboxError::Unsupported("this sandbox has no target tubes".into()))
+    }
+
+    /// The port of the scope-checked SOCKS proxy inside the sandbox (#22), for tools driven through
+    /// proxychains; `None` for a backend without one.
+    fn socks_port(&self) -> Option<u16> {
+        None
+    }
+
+    /// The web exchanges the intercepting proxy has captured (#22), newest last. The default, for
+    /// backends without one, is none.
+    async fn intercepted(&self) -> Result<Vec<crate::HttpExchange>, SandboxError> {
+        Ok(Vec::new())
+    }
+
+    /// Re-sends a (possibly mutated) request through the intercepting proxy (#22), checked against
+    /// the scope first. The default, for backends without one, is [`SandboxError::Unsupported`].
+    async fn replay(&self, request: crate::ReplayRequest) -> Result<crate::HttpExchange, SandboxError> {
+        let _ = request;
+        Err(SandboxError::Unsupported("this sandbox has no intercepting proxy".into()))
+    }
+
     /// Opens the user's interactive terminal (`ctrl+t`) with `size`. The default, for backends
     /// without one, is [`SandboxError::Unsupported`].
     async fn open_terminal(&self, size: TerminalSize) -> Result<OpenTerminal, SandboxError> {

@@ -59,6 +59,10 @@ id_type!(
     JobId
 );
 id_type!(
+    /// Identifies one HTTP exchange the intercepting proxy captured (Stage 19, #22), for replay.
+    ExchangeId
+);
+id_type!(
     /// Identifies a workspace checkpoint taken by the [`Sandbox`](crate::Sandbox), for undo.
     CheckpointId
 );
