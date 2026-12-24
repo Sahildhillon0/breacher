@@ -147,6 +147,8 @@ fn controller_config(
     if let Some(engagement) = services.engagement {
         let brief = crate::engage_view::brief(&engagement);
         config.instructions.push_str(&config.scrubber.scrub(&brief).text);
+        // The flag format drives the controller's CTF flag recognition (#24).
+        config.flag_format = engagement.flag_format.clone();
         config.engagement = Some(engagement.id);
     }
     // The offensive toolkit (#20), named so the agent runs them directly: the mounted bundle's
@@ -1559,6 +1561,9 @@ pub(crate) mod tests {
                 | UiEvent::SessionsListed(_)
                 | UiEvent::EngagementsListed(_)
                 | UiEvent::Intercepted(_)
+                | UiEvent::EvidenceListed(_)
+                | UiEvent::FlagSubmitted(_)
+                | UiEvent::PocCaptured(_)
                 | UiEvent::Replayed(_)
                 | UiEvent::Exported(_)
                 | UiEvent::UndoDiff { .. }

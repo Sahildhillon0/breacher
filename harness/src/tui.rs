@@ -1088,6 +1088,66 @@ async fn engagement_of(store: &dyn Store, id: &SessionId) -> Result<Option<Engag
     }
 }
 
+/// Reads an engagement's recognised flags and, when `BREACHER_FLAG_SUBMIT_URL` is set, POSTs the
+/// first one there (form field `flag`) and reports the response status (`/submit`, Stage 21, #24).
+/// Full CTF-platform auto-submit is a configured CTFd MCP, not built here.
+async fn submit_flag(
+    store: &dyn Store,
+    engagement: &breacher_contracts::EngagementId,
+) -> Result<crate::evidence_view::SubmitReport, String> {
+    let items = store.load_evidence(engagement).await.map_err(|err| err.to_string())?;
+    let flags = crate::evidence_view::flags(&items);
+    let posted = match (std::env::var("BREACHER_FLAG_SUBMIT_URL"), flags.first()) {
+        (Ok(url), Some(flag)) if !url.trim().is_empty() => Some(post_flag(url.trim(), flag).await),
+        _ => None,
+    };
+    Ok(crate::evidence_view::SubmitReport { flags, posted })
+}
+
+/// POSTs one flag to the submit URL (form field `flag`) and returns its response status as a line to
+/// show. Failures are reported, not propagated: the flag is still shown to copy.
+async fn post_flag(url: &str, flag: &str) -> String {
+    let client = match reqwest::Client::builder()
+        .user_agent(concat!("breacher/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => return format!("couldn't set up the request: {err}"),
+    };
+    match client.post(url).form(&[("flag", flag)]).send().await {
+        Ok(response) => format!("POST {url} → {}", response.status()),
+        Err(err) => format!("POST {url} failed: {err}"),
+    }
+}
+
+/// Captures the latest intercepted web request(s), builds a re-runnable PoC (scrubbed of the user's
+/// secrets) and records it in the engagement's evidence set (`/poc`, Stage 21, #24).
+async fn capture_poc(
+    sandbox: &Arc<dyn Sandbox>,
+    store: &dyn Store,
+    scrubber: Option<Arc<breacher_controller::scrub::Scrubber>>,
+    engagement: breacher_contracts::EngagementId,
+) -> Result<String, String> {
+    let mut recent = sandbox.intercepted().await.map_err(|err| err.to_string())?;
+    // Scrub the user's own secrets from the captured URLs before they are stored or shown.
+    if let Some(scrubber) = scrubber.as_ref() {
+        for exchange in &mut recent {
+            exchange.url = scrubber.scrub(&exchange.url).text;
+        }
+    }
+    let Some(mut poc) = crate::evidence_view::build_poc(&recent) else {
+        return Err("no web request was captured yet — drive the target through the proxy first".into());
+    };
+    if let Some(scrubber) = scrubber.as_ref() {
+        poc.script = scrubber.scrub(&poc.script).text;
+    }
+    let (summary, count) = (poc.summary.clone(), poc.requests.len());
+    let new = breacher_contracts::NewEvidence { engagement, kind: breacher_contracts::EvidenceKind::Poc { poc } };
+    store.append_evidence(new).await.map_err(|err| err.to_string())?;
+    Ok(format!("Captured a PoC from {count} request(s): {summary}. See it in /evidence."))
+}
+
 /// The engagement to start a session for.
 enum Engage {
     New(Box<Draft>),
@@ -2761,6 +2821,30 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                         });
                     }
                 }
+                Effect::ListEvidence(engagement) => {
+                    let (store, ui_tx) = (store.clone(), ui_tx.clone());
+                    tokio::spawn(async move {
+                        let result = store.load_evidence(&engagement).await.map_err(|err| err.to_string());
+                        let _ = ui_tx.send(UiEvent::EvidenceListed(result));
+                    });
+                }
+                Effect::SubmitFlag(engagement) => {
+                    let (store, ui_tx) = (store.clone(), ui_tx.clone());
+                    tokio::spawn(async move {
+                        let result = submit_flag(store.as_ref(), &engagement).await;
+                        let _ = ui_tx.send(UiEvent::FlagSubmitted(result));
+                    });
+                }
+                Effect::CapturePoc(engagement) => match tab.workplace.as_ref().map(|place| place.sandbox.clone()) {
+                    Some(sandbox) => {
+                        let (store, ui_tx, scrubber) = (store.clone(), ui_tx.clone(), tab.app.scrubber.clone());
+                        tokio::spawn(async move {
+                            let result = capture_poc(&sandbox, store.as_ref(), scrubber, engagement).await;
+                            let _ = ui_tx.send(UiEvent::PocCaptured(result));
+                        });
+                    }
+                    None => produced_now(&mut tab.app, UiEvent::PocCaptured(Err("choose where to work first".into()))),
+                },
                 Effect::CreateEngagement(draft) => {
                     engage(tab, Engage::New(draft), models.as_deref(), &store, &config, &mut endings).await;
                 }
@@ -3213,6 +3297,9 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
         UiEvent::SessionsListed(result) => app.sessions_listed(result),
         UiEvent::EngagementsListed(result) => app.engagements_listed(result),
         UiEvent::Intercepted(result) => app.intercepted(result),
+        UiEvent::EvidenceListed(result) => app.evidence_listed(result),
+        UiEvent::FlagSubmitted(result) => app.flag_submitted(result),
+        UiEvent::PocCaptured(result) => app.poc_captured(result),
         UiEvent::SessionsFound { query, result } => app.sessions_found(&query, result),
         UiEvent::Replayed(result) => app.replayed(result),
         UiEvent::Exported(result) => app.exported(result),

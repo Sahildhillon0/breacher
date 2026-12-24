@@ -146,6 +146,8 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
     draw_scope(frame, app, theme, body);
     draw_targets(frame, app, theme, body);
     draw_tools(frame, app, theme, body);
+    draw_evidence(frame, app, theme, body);
+    draw_submit(frame, app, theme, body);
     draw_policy(frame, app, theme, body);
     draw_knowledge(frame, app, theme, body);
     draw_mcp(frame, app, theme, body);
@@ -193,7 +195,8 @@ fn status_line(app: &App, theme: Theme) -> Line<'static> {
     };
     part(&mut spans, mode.to_string(), style);
     if let Some(engagement) = &app.engagement {
-        part(&mut spans, format!("⚑ {}", truncate(&safe::line(&engagement.title), 24)), theme.accent());
+        let solved = if app.solved { " ✓ solved" } else { "" };
+        part(&mut spans, format!("⚑ {}{solved}", truncate(&safe::line(&engagement.title), 24)), theme.accent());
     }
     if !app.directory.is_empty() {
         part(&mut spans, format!("cwd {}", safe::line(&short_path(Path::new(&app.directory)))), theme.dim());
@@ -1038,6 +1041,10 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         "pgup/pgdn scroll · esc close (read-only)".to_string()
     } else if app.targets.open {
         "r refresh captured requests · pgup/pgdn scroll · esc close (read-only)".to_string()
+    } else if app.evidence.open {
+        "pgup/pgdn scroll · esc close (read-only)".to_string()
+    } else if app.submit.open {
+        "copy the flag · pgup/pgdn scroll · esc close".to_string()
     } else if app.policy.open && app.policy.pending.is_some() {
         "y accept the change · n keep the policy in force · ↑/↓ pgup/pgdn scroll · esc close".to_string()
     } else if app.policy.open && app.checks.as_ref().is_some_and(|(_, confirmed)| !confirmed) {
@@ -1115,6 +1122,8 @@ fn hint_line(app: &mut App, theme: Theme, width: u16, secrets: bool) -> Option<L
         || app.network.open
         || app.scope.open
         || app.targets.open
+        || app.evidence.open
+        || app.submit.open
         || app.policy.open
         || app.plan.is_some()
         || app.undo.is_some()
@@ -2526,6 +2535,123 @@ fn draw_tools(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
         seen: None,
     };
     app.tools.scroll = draw_panel(frame, over, theme, panel);
+}
+
+/// The evidence view (`/evidence`, Stage 21, #24/#25), over the panes: the engagement's evidence
+/// set (flags, pocs, notes, findings, artifacts), each with its time, read-only. Every string comes
+/// from stored evidence the agent wrote: it goes through `safe::line`.
+fn draw_evidence(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
+    if !app.evidence.open {
+        return;
+    }
+    let width = 110;
+    let inner = usize::from(width.min(over.width).saturating_sub(2)).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    match app.engagement.as_ref() {
+        None => {
+            lines.push(Line::styled("No engagement — no evidence.", Style::new().add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled(
+                "Set one up with /engage to work on a CTF challenge or a bug-bounty target.",
+                theme.dim(),
+            ));
+        }
+        Some(engagement) => {
+            lines.push(Line::from(vec![
+                Span::styled("Engagement  ", theme.dim()),
+                Span::raw(safe::line(&engagement.title)),
+            ]));
+            lines.push(Line::default());
+            let view = &app.evidence;
+            if let Some(why) = &view.error {
+                lines.push(Line::styled(format!("Couldn't read the evidence: {}", safe::line(why)), theme.bad()));
+            } else if !view.loaded {
+                lines.push(Line::styled("Loading…", theme.dim()));
+            } else if view.items.is_empty() {
+                lines.push(Line::styled("Nothing captured yet.", theme.dim()));
+                lines.push(Line::styled(
+                    "The agent collects flags, pocs, notes and findings as it works; /poc records one now.",
+                    theme.dim(),
+                ));
+            } else {
+                for item in &view.items {
+                    let summary = crate::evidence_view::item_summary(&item.kind);
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{}  ", crate::sessions::stamp(item.at)), theme.dim()),
+                        Span::raw(safe::line(&summary)),
+                    ]));
+                }
+            }
+        }
+    }
+    let foot = wrap("Read-only. The agent collects evidence as it works; export it with /export.", inner)
+        .into_iter()
+        .map(|row| Line::styled(row, theme.pending()))
+        .collect();
+    let panel = Panel {
+        title: " Evidence ",
+        border: theme.accent(),
+        width,
+        height: Height::Middle,
+        body: lines,
+        foot,
+        scroll: Some(app.evidence.scroll),
+        seen: None,
+    };
+    app.evidence.scroll = draw_panel(frame, over, theme, panel);
+}
+
+/// The flag-submission view (`/submit`, Stage 21, #24), over the panes: the recognised flag(s) to
+/// copy, whether it was POSTed to `BREACHER_FLAG_SUBMIT_URL`, and whether the engagement is solved.
+/// Flags come from stored evidence: every string goes through `safe::line`.
+fn draw_submit(frame: &mut Frame, app: &mut App, theme: Theme, over: Rect) {
+    if !app.submit.open {
+        return;
+    }
+    let width = 110;
+    let inner = usize::from(width.min(over.width).saturating_sub(2)).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    let view = &app.submit;
+    if let Some(why) = &view.error {
+        lines.push(Line::styled(safe::line(why), theme.bad()));
+    } else if !view.loaded {
+        lines.push(Line::styled("Reading the evidence…", theme.dim()));
+    } else if view.flags.is_empty() {
+        lines.push(Line::styled("No flag recognised yet.", Style::new().add_modifier(Modifier::BOLD)));
+        lines.push(Line::styled(
+            "Find the flag and record it as evidence first; its format comes from the engagement.",
+            theme.dim(),
+        ));
+    } else {
+        lines.push(Line::styled("Solved ✓", theme.ok().add_modifier(Modifier::BOLD)));
+        lines.push(Line::default());
+        lines.push(Line::styled("Flag(s) to submit", theme.dim().add_modifier(Modifier::BOLD)));
+        for flag in &view.flags {
+            lines.push(Line::raw(format!("  {}", safe::line(flag))));
+        }
+        if let Some(posted) = &view.posted {
+            lines.push(Line::default());
+            lines.push(Line::styled("Submitted", theme.dim().add_modifier(Modifier::BOLD)));
+            lines.extend(wrap(&format!("  {}", safe::line(posted)), inner).into_iter().map(Line::raw));
+        }
+    }
+    let foot = wrap(
+        "Copy the flag, or set BREACHER_FLAG_SUBMIT_URL to POST it. Platform auto-submit is a configured CTFd MCP.",
+        inner,
+    )
+    .into_iter()
+    .map(|row| Line::styled(row, theme.pending()))
+    .collect();
+    let panel = Panel {
+        title: " Submit ",
+        border: theme.accent(),
+        width,
+        height: Height::Middle,
+        body: lines,
+        foot,
+        scroll: Some(app.submit.scroll),
+        seen: None,
+    };
+    app.submit.scroll = draw_panel(frame, over, theme, panel);
 }
 
 /// The policy view (`ctrl+p`, #5), over the panes: the rules in force and where each came

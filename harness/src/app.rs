@@ -387,6 +387,14 @@ pub(crate) enum Effect {
     RunHostInstall {
         ghidra: bool,
     },
+    /// Read this engagement's evidence set, for the evidence screen (`/evidence`, Stage 21, #24/#25).
+    ListEvidence(breacher_contracts::EngagementId),
+    /// Read this engagement's evidence, find the recognised flag(s) and, when
+    /// `BREACHER_FLAG_SUBMIT_URL` is set, POST the flag there (`/submit`, Stage 21, #24).
+    SubmitFlag(breacher_contracts::EngagementId),
+    /// Capture the latest intercepted web request(s) from the sandbox, build a re-runnable PoC and
+    /// record it in this engagement's evidence set (`/poc`, Stage 21, #24).
+    CapturePoc(breacher_contracts::EngagementId),
 }
 
 /// Everything the TUI shows.
@@ -529,6 +537,12 @@ pub(crate) struct App {
     /// The offensive-tools installer wizard (`/tools`, Stage 20): which toolkit tools are installed
     /// and which are missing, with a keypress to install the missing OS tools.
     pub(crate) tools: crate::tools_view::ToolsView,
+    /// The engagement's evidence set, shown read-only (`/evidence`, Stage 21, #24/#25).
+    pub(crate) evidence: crate::evidence_view::EvidenceView,
+    /// The flag submission (`/submit`, Stage 21, #24): the recognised flags and what POSTing said.
+    pub(crate) submit: crate::evidence_view::SubmitView,
+    /// Whether the engagement is solved: a flag has been recognised (`/submit`). Shown in the header.
+    pub(crate) solved: bool,
     /// The policy in force and where each rule came from (`ctrl+p`, #5).
     pub(crate) policy: PolicyView,
     /// The knowledge panel (`ctrl-k`, D-148), when open.
@@ -652,6 +666,9 @@ impl App {
             scope: crate::scope_view::ScopeView::default(),
             targets: crate::targets_view::TargetsView::default(),
             tools: crate::tools_view::ToolsView::default(),
+            evidence: crate::evidence_view::EvidenceView::default(),
+            submit: crate::evidence_view::SubmitView::default(),
+            solved: false,
             policy: PolicyView::default(),
             knowledge: None,
             mcp_view: None,
@@ -769,6 +786,8 @@ impl App {
             || self.scope.open
             || self.targets.open
             || self.tools.open
+            || self.evidence.open
+            || self.submit.open
             || self.policy.open
             || self.knowledge.is_some()
             || self.mcp_view.is_some()
@@ -1855,6 +1874,12 @@ impl App {
         if self.tools.open {
             return self.tools_key(key);
         }
+        if self.evidence.open {
+            return self.evidence_key(key);
+        }
+        if self.submit.open {
+            return self.submit_key(key);
+        }
         if self.policy.open {
             return self.policy_key(key);
         }
@@ -2543,6 +2568,69 @@ impl App {
         }
     }
 
+    /// The evidence screen's keys: it is read-only, so esc closes it and pgup/pgdn scroll (#24/#25).
+    fn evidence_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.evidence.open = false,
+            KeyCode::PageUp => self.evidence.scroll = self.evidence.scroll.saturating_sub(5),
+            KeyCode::PageDown => self.evidence.scroll = self.evidence.scroll.saturating_add(5),
+            KeyCode::Home => self.evidence.scroll = 0,
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// The flag-submission screen's keys: esc closes it and pgup/pgdn scroll the flags (#24).
+    fn submit_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc => self.submit.open = false,
+            KeyCode::PageUp => self.submit.scroll = self.submit.scroll.saturating_sub(5),
+            KeyCode::PageDown => self.submit.scroll = self.submit.scroll.saturating_add(5),
+            KeyCode::Home => self.submit.scroll = 0,
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// An engagement's evidence set arrived for the evidence screen (`/evidence`, #24/#25), or why
+    /// it couldn't be read.
+    pub(crate) fn evidence_listed(&mut self, result: Result<Vec<breacher_contracts::EvidenceItem>, String>) {
+        self.evidence.loaded = true;
+        match result {
+            Ok(items) => {
+                self.evidence.items = items;
+                self.evidence.error = None;
+            }
+            Err(why) => self.evidence.error = Some(why),
+        }
+    }
+
+    /// The flags recognised in the evidence set arrived, with what POSTing one said (`/submit`, #24),
+    /// or why the evidence couldn't be read or the flag couldn't be submitted. A recognised flag
+    /// marks the engagement solved in the header.
+    pub(crate) fn flag_submitted(&mut self, result: Result<crate::evidence_view::SubmitReport, String>) {
+        self.submit.loaded = true;
+        match result {
+            Ok(report) => {
+                self.submit.flags = report.flags;
+                self.submit.posted = report.posted;
+                self.submit.error = None;
+                if self.submit.solved() {
+                    self.solved = true;
+                }
+            }
+            Err(why) => self.submit.error = Some(why),
+        }
+    }
+
+    /// A PoC was captured and recorded, or why not (`/poc`, #24). Shown in the transcript.
+    pub(crate) fn poc_captured(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(message) => self.note(message),
+            Err(why) => self.note(format!("Couldn't capture a PoC: {why}")),
+        }
+    }
+
     /// The sandbox applied a network policy, or couldn't. A change is recorded in the session.
     pub(crate) fn network_set(&mut self, result: Result<NetworkPolicy, String>) -> Vec<Effect> {
         match result {
@@ -2725,6 +2813,34 @@ impl App {
             "tools" => {
                 self.tools.open();
                 return Some(Vec::new());
+            }
+            "evidence" => {
+                self.evidence.open();
+                // Load the evidence set fresh each time, when there is an engagement to load it for.
+                return Some(match self.engagement.as_ref() {
+                    Some(engagement) => vec![Effect::ListEvidence(engagement.id.clone())],
+                    None => Vec::new(),
+                });
+            }
+            "submit" => {
+                self.submit.open();
+                return Some(match self.engagement.as_ref() {
+                    Some(engagement) => vec![Effect::SubmitFlag(engagement.id.clone())],
+                    None => {
+                        self.submit.error = Some("No engagement — set one up with /engage first.".into());
+                        self.submit.loaded = true;
+                        Vec::new()
+                    }
+                });
+            }
+            "poc" => {
+                return Some(match self.engagement.as_ref() {
+                    Some(engagement) => vec![Effect::CapturePoc(engagement.id.clone())],
+                    None => {
+                        self.note("No engagement — set one up with /engage to capture a PoC.");
+                        Vec::new()
+                    }
+                });
             }
             "mcp" => {
                 self.open_mcp();
@@ -5183,6 +5299,89 @@ pub(crate) mod tests {
         assert_eq!(app.handle_key(key(KeyCode::Char('r'))), vec![Effect::ListIntercepted]);
         assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
         assert!(!app.targets.open);
+    }
+
+    /// A minimal engagement for the evidence/submit/poc slash tests.
+    fn an_engagement(id: &str) -> breacher_contracts::Engagement {
+        use breacher_contracts::{
+            Category, Engagement, EngagementId, EngagementKind, Scope, Timestamp, ToolkitPreset, ToolkitProfile,
+            WorkspaceInfo,
+        };
+        Engagement {
+            id: EngagementId::new(id),
+            toolkit: ToolkitProfile::preset(ToolkitPreset::Web),
+            kind: EngagementKind::Ctf { category: Category::Web },
+            title: "t".into(),
+            workspace: WorkspaceInfo { name: "w".into(), root: "/w".into() },
+            targets: Vec::new(),
+            scope: Scope::empty(),
+            flag_format: None,
+            created_at: Timestamp(0),
+        }
+    }
+
+    #[test]
+    fn slash_evidence_opens_the_view_loads_for_the_engagement_and_esc_closes_it() {
+        use breacher_contracts::{EngagementId, EvidenceId, EvidenceItem, EvidenceKind, Timestamp};
+        let mut app = App::new(false);
+        // With no engagement it still opens, read-only, and asks for nothing.
+        type_text(&mut app, "/evidence");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.evidence.open);
+        app.handle_key(key(KeyCode::Esc));
+        // With an engagement it loads that engagement's evidence set.
+        app.engagement = Some(an_engagement("e1"));
+        type_text(&mut app, "/evidence");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::ListEvidence(EngagementId::new("e1"))]);
+        app.evidence_listed(Ok(vec![EvidenceItem {
+            id: EvidenceId::new("ev1"),
+            engagement: EngagementId::new("e1"),
+            kind: EvidenceKind::Flag { value: "flag{a}".into() },
+            at: Timestamp(0),
+        }]));
+        assert!(app.evidence.loaded && app.evidence.items.len() == 1);
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.evidence.open);
+    }
+
+    #[test]
+    fn slash_submit_shows_the_flag_and_marks_the_engagement_solved() {
+        use crate::evidence_view::SubmitReport;
+        use breacher_contracts::EngagementId;
+        let mut app = App::new(false);
+        // No engagement: the view opens and says so, asking for nothing.
+        type_text(&mut app, "/submit");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.submit.open && app.submit.error.is_some());
+        app.handle_key(key(KeyCode::Esc));
+        // With an engagement it reads the evidence for the flag.
+        app.engagement = Some(an_engagement("e1"));
+        type_text(&mut app, "/submit");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::SubmitFlag(EngagementId::new("e1"))]);
+        // No flag yet: not solved.
+        app.flag_submitted(Ok(SubmitReport { flags: Vec::new(), posted: None }));
+        assert!(!app.solved && app.submit.flags.is_empty());
+        // A recognised flag marks it solved.
+        app.flag_submitted(Ok(SubmitReport { flags: vec!["flag{a}".into()], posted: Some("POST … → 200".into()) }));
+        assert!(app.solved && app.submit.flags == vec!["flag{a}".to_string()]);
+        assert!(app.handle_key(key(KeyCode::Esc)).is_empty());
+        assert!(!app.submit.open);
+    }
+
+    #[test]
+    fn slash_poc_captures_only_with_an_engagement() {
+        use breacher_contracts::EngagementId;
+        let mut app = App::new(false);
+        // No engagement: nothing is captured, and it says so.
+        type_text(&mut app, "/poc");
+        assert!(app.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(app.conversation.iter().any(|e| e.text.contains("No engagement")));
+        // With an engagement it asks the sandbox to capture.
+        app.engagement = Some(an_engagement("e1"));
+        type_text(&mut app, "/poc");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), vec![Effect::CapturePoc(EngagementId::new("e1"))]);
+        app.poc_captured(Ok("Captured a PoC from 1 request(s): GET … → 200. See it in /evidence.".into()));
+        assert!(app.conversation.iter().any(|e| e.text.contains("Captured a PoC")));
     }
 
     #[test]

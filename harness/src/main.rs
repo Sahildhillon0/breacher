@@ -17,6 +17,7 @@ mod config;
 mod copy;
 mod doctor;
 mod engage_view;
+mod evidence_view;
 mod git;
 mod knowledge_view;
 mod logging;
