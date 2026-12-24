@@ -15,11 +15,47 @@
 
 use std::path::{Path, PathBuf};
 
-use breacher_contracts::ToolId;
+use breacher_contracts::{ToolId, ToolkitPreset, ToolkitProfile};
 use serde::Deserialize;
 
 /// Where a bundle is mounted inside the sandbox; its `bin/` goes first on `PATH`.
 pub(crate) const INSIDE: &str = "/opt/breacher-toolkit";
+
+/// The tools a preset starts with (#20). A profile names only its preset; the concrete set is
+/// decided here, in the sandbox, over the tools Breacher can provide — the bundle (ffuf, sqlmap,
+/// nuclei, httpx, gobuster, feroxbuster) and the install-at-setup tools (pwntools, binwalk, gdb,
+/// pwndbg, radare2, john, nmap, ghidra). A tool a given host lacks is simply never advertised.
+pub fn preset_tools(preset: ToolkitPreset) -> &'static [&'static str] {
+    match preset {
+        ToolkitPreset::Web => &["httpx", "ffuf", "gobuster", "feroxbuster", "sqlmap", "nuclei"],
+        ToolkitPreset::Pwn => &["pwntools", "gdb", "pwndbg"],
+        ToolkitPreset::Crypto => &["pwntools", "john"],
+        ToolkitPreset::Rev => &["radare2", "ghidra", "gdb", "pwndbg", "binwalk"],
+        ToolkitPreset::Forensics => &["binwalk", "john"],
+        ToolkitPreset::Bounty => &["nmap", "httpx", "ffuf", "gobuster", "feroxbuster", "nuclei", "sqlmap"],
+        ToolkitPreset::Minimal => &["httpx", "ffuf", "nmap"],
+    }
+}
+
+/// The tools an engagement's toolkit profile selects (#20): its preset's set, then the profile's
+/// `add`, with everything in `remove` left out. Order is the preset then the additions; duplicates
+/// are dropped.
+pub fn resolve(profile: &ToolkitProfile) -> Vec<ToolId> {
+    let mut out: Vec<ToolId> = Vec::new();
+    for name in preset_tools(profile.preset) {
+        let id = ToolId::new(*name);
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    for id in &profile.add {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out.retain(|id| !profile.remove.contains(id));
+    out
+}
 
 /// A bundle's `manifest.json`.
 #[derive(Debug, Deserialize)]
@@ -103,5 +139,27 @@ mod tests {
         let dir = bundle("broken", "not json");
         assert!(Toolkit::load(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preset_resolves_to_its_own_tools() {
+        let web = resolve(&ToolkitProfile::preset(ToolkitPreset::Web));
+        assert!(web.contains(&ToolId::new("ffuf")) && web.contains(&ToolId::new("sqlmap")));
+        assert!(!web.contains(&ToolId::new("gdb")), "web shouldn't carry a debugger");
+        let pwn = resolve(&ToolkitProfile::preset(ToolkitPreset::Pwn));
+        assert!(pwn.contains(&ToolId::new("pwntools")) && pwn.contains(&ToolId::new("gdb")));
+    }
+
+    #[test]
+    fn add_and_remove_adjust_the_preset() {
+        let profile = ToolkitProfile {
+            preset: ToolkitPreset::Pwn,
+            add: vec![ToolId::new("ghidra"), ToolId::new("gdb")], // gdb already present: no duplicate
+            remove: vec![ToolId::new("pwndbg")],
+        };
+        let got = resolve(&profile);
+        assert!(got.contains(&ToolId::new("ghidra")));
+        assert!(!got.contains(&ToolId::new("pwndbg")));
+        assert_eq!(got.iter().filter(|id| *id == &ToolId::new("gdb")).count(), 1);
     }
 }
