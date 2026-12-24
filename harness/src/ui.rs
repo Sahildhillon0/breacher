@@ -149,6 +149,7 @@ pub(crate) fn draw_with_tabs(frame: &mut Frame, app: &mut App, titles: &[String]
     draw_policy(frame, app, theme, body);
     draw_knowledge(frame, app, theme, body);
     draw_mcp(frame, app, theme, body);
+    draw_recommend(frame, app, theme, body);
     draw_worktrees(frame, app, theme, body);
     draw_undo(frame, app, theme, body);
     draw_place(frame, app, theme, body);
@@ -2642,6 +2643,28 @@ fn draw_mcp(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
     let lines = view.lines();
     let panel = Panel {
         title: " MCP servers ",
+        border: theme.accent(),
+        width: 110,
+        height: Height::Full,
+        seen: marked(&lines),
+        body: toned(lines, theme),
+        foot: Vec::new(),
+        scroll: None,
+    };
+    draw_panel(frame, over, theme, panel);
+}
+
+/// The recommended-MCP view (`/recommend`, #10/#23), over the panes: the curated third-party servers,
+/// what each needs, warnings on the ones that run arbitrary commands, and the keys to enable them.
+/// Names, descriptions and sources are the project's own data, but every string still goes through
+/// `safe::line`.
+fn draw_recommend(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
+    if !app.recommend.open {
+        return;
+    }
+    let lines = app.recommend.lines();
+    let panel = Panel {
+        title: " Recommended MCP servers ",
         border: theme.accent(),
         width: 110,
         height: Height::Full,
