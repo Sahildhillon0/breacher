@@ -4,11 +4,6 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
-    EnableMouseCapture, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
-};
-use futures::StreamExt;
 use breacher_contracts::Credentials;
 use breacher_contracts::{
     AccountRef, ActionId, Brain, EventSink, KnowledgeEntry, OpenTerminal, Sandbox, SessionId, SourceId, SourceStatus,
@@ -19,6 +14,11 @@ use breacher_controller::scrub::Scrubber;
 use breacher_controller::{Command, UserMessage};
 use breacher_knowledge::fake::FakeKnowledge;
 use breacher_knowledge::{ClaudeMem, Context7, Memory, Obsidian};
+use crossterm::event::{
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
+    EnableMouseCapture, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -2554,8 +2554,9 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                             if result.is_err() {
                                 // Part of it may hold all the same: the screen shows what the sandbox applies.
                                 let capabilities = sandbox.capabilities();
-                                let _ = ui_tx
-                                    .send(UiEvent::Controller(breacher_contracts::Event::SandboxStatus { capabilities }));
+                                let _ = ui_tx.send(UiEvent::Controller(breacher_contracts::Event::SandboxStatus {
+                                    capabilities,
+                                }));
                             }
                             let _ = ui_tx.send(UiEvent::NetworkSet(result));
                         });
@@ -3356,7 +3357,8 @@ mod tests {
             assert!(tab.held.is_empty());
             if works {
                 assert_eq!((tab.app.queued.len(), tab.app.input.as_str()), (2, "three"));
-                heard(&mut ui, |event| matches!(event, breacher_contracts::Event::TurnStarted { .. }).then_some(())).await;
+                heard(&mut ui, |event| matches!(event, breacher_contracts::Event::TurnStarted { .. }).then_some(()))
+                    .await;
             } else {
                 assert_eq!((tab.app.queued.len(), tab.app.input.as_str()), (0, "one\ntwo\nthree"));
                 assert!(tab.app.place.is_some());
@@ -3509,9 +3511,9 @@ mod tests {
     /// (D-114). Through the app's own path: `save_cloud`, `session_scrubber`, the real wiring.
     #[tokio::test]
     async fn a_cloud_session_fetched_mid_session_is_scrubbed_from_what_reaches_the_brain() {
-        use futures::StreamExt;
         use breacher_accounts::cloud::CloudSource;
         use breacher_contracts::{CloudSession, ProviderId};
+        use futures::StreamExt;
 
         const TOKEN: &str = "ya29.a0AfB_gcloud-token-only-in-memory-9c2e";
         struct Gcloud;

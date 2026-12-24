@@ -17,9 +17,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use breacher_contracts::{DirEntry, Outcome, glob_matches};
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use breacher_contracts::{DirEntry, Outcome, glob_matches};
 
 use langs::Lang;
 pub(crate) use render::Cache;

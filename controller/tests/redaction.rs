@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use futures::stream::BoxStream;
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, ApprovalPort, Asking, Brain, BrainError, BrainEvent,
     BrainInfo, BrainStream, Content, Context, DirEntry, Edit, Event, EventSink, Intent, JobId, Knowledge,
@@ -19,6 +18,7 @@ use breacher_contracts::{
 };
 use breacher_controller::scrub::Scrubber;
 use breacher_controller::{Command, Controller, ControllerConfig, UserMessage};
+use futures::stream::BoxStream;
 use tokio::sync::mpsc;
 use tokio::time::{Duration, sleep};
 

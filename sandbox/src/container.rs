@@ -715,7 +715,10 @@ mod tests {
 
     #[test]
     fn read_only_binds_say_so() {
-        assert_eq!(spec(&bind("/d", "/.breacher/d", true)).unwrap(), "type=bind,source=/d,target=/.breacher/d,readonly");
+        assert_eq!(
+            spec(&bind("/d", "/.breacher/d", true)).unwrap(),
+            "type=bind,source=/d,target=/.breacher/d,readonly"
+        );
         assert_eq!(spec(&bind("/w", "/workspace", false)).unwrap(), "type=bind,source=/w,target=/workspace");
     }
 

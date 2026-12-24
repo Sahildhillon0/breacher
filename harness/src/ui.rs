@@ -680,7 +680,8 @@ fn output_of(activity: &Activity, theme: Theme, width: usize) -> Vec<Line<'stati
                     "{:?} {}:{}:{} {}{code}",
                     d.severity, d.path, d.range.start.line, d.range.start.column, d.message
                 );
-                let style = if d.severity == breacher_contracts::Severity::Error { theme.bad() } else { Style::default() };
+                let style =
+                    if d.severity == breacher_contracts::Severity::Error { theme.bad() } else { Style::default() };
                 lines.push(Line::styled(safe::line(&text), style));
             }
         }
@@ -3437,7 +3438,10 @@ pub(crate) mod tests {
         let patch = breacher_contracts::PlanStep::Patch {
             id: "s2".into(),
             path: "src/lib.rs".into(),
-            edits: vec![breacher_contracts::Edit { search: "a".into(), replace: format!("{}ENDMARK", "b ".repeat(90)) }],
+            edits: vec![breacher_contracts::Edit {
+                search: "a".into(),
+                replace: format!("{}ENDMARK", "b ".repeat(90)),
+            }],
             expected_hash: "h".into(),
             expect: None,
         };
@@ -4063,7 +4067,8 @@ pub(crate) mod tests {
         );
 
         let mut app = started();
-        let models = vec![breacher_brain::ModelInfo { id: "gemini-3.8-flash".into(), supports_tools: None, free: None }];
+        let models =
+            vec![breacher_brain::ModelInfo { id: "gemini-3.8-flash".into(), supports_tools: None, free: None }];
         app.setup = Some(crate::setup::Setup::env_picker(true, crate::providers::GEMINI, models));
         let screen = screen_of(&mut app);
         assert!(screen.contains("Models on Google Gemini") && screen.contains("never the key"), "{screen}");
@@ -4087,7 +4092,11 @@ pub(crate) mod tests {
         assert!(shown.contains("Open this address in your browser") && shown.contains("code_challenge=abc"), "{shown}");
         assert!(shown.contains("Waiting for sign-in… (esc to cancel)"));
         app.models_listed(Ok(vec![
-            breacher_brain::ModelInfo { id: "qwen/qwen3-coder:free".into(), supports_tools: Some(true), free: Some(true) },
+            breacher_brain::ModelInfo {
+                id: "qwen/qwen3-coder:free".into(),
+                supports_tools: Some(true),
+                free: Some(true),
+            },
             breacher_brain::ModelInfo {
                 id: "anthropic/claude-sonnet-5.5".into(),
                 supports_tools: Some(true),
@@ -4414,8 +4423,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_accounts_screen_shows_each_account_safely_with_a_cost_that_is_a_floor_when_unknown() {
-        use crossterm::event::KeyCode;
         use breacher_contracts::{AccountInfo, AccountRef};
+        use crossterm::event::KeyCode;
         let mut app = started();
         app.setup_available = true;
         app.account = Some(AccountRef::new("gemini", "work"));
@@ -4475,8 +4484,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_profile_screen_says_what_the_server_loaded_and_marks_unsaved_changes() {
-        use crossterm::event::KeyCode;
         use breacher_contracts::AccountRef;
+        use crossterm::event::KeyCode;
         let mut app = started();
         let data = |context| crate::wiring::ProfileData {
             account: AccountRef::new("local", "default"),
@@ -4485,9 +4494,13 @@ pub(crate) mod tests {
             preset: None,
             context,
         };
-        app.profile = Some(crate::profile_view::ProfileView::new(data(Ok(breacher_brain::ServerContext::Loaded(8_192)))));
+        app.profile =
+            Some(crate::profile_view::ProfileView::new(data(Ok(breacher_brain::ServerContext::Loaded(8_192)))));
         let shown = screen(&mut app, 140, 30);
-        assert!(shown.contains("loaded with 8192 tokens of context; Breacher keeps each request inside 8192"), "{shown}");
+        assert!(
+            shown.contains("loaded with 8192 tokens of context; Breacher keeps each request inside 8192"),
+            "{shown}"
+        );
         assert!(
             shown.contains("No preset for this model") && shown.contains("Reasoning effort") && !shown.contains('\x1b'),
             "{shown}"
@@ -4577,8 +4590,8 @@ mod full_screen_terminal {
     use super::tests::screen;
     use crate::app::App;
     use crate::app::tests::{ctrl, key};
-    use crossterm::event::KeyCode;
     use breacher_contracts::{Action, ActionId, ActionRequest, SandboxAction, Verdict};
+    use crossterm::event::KeyCode;
 
     #[test]
     fn a_prompt_is_drawn_over_the_full_screen_terminal_before_y_can_answer_it() {

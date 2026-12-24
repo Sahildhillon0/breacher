@@ -8,9 +8,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::*;
 use breacher_contracts::Event;
 use breacher_controller::scrub::Scrubber;
+use common::*;
 
 fn ms(name: &str, took: Duration) {
     println!("STRESS {name} = {:.3} ms", took.as_secs_f64() * 1e3);

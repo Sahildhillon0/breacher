@@ -5,12 +5,12 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{
     ApprovalMode, Asking, Content, Event, Outcome, PlanOutcome, PlanVerdict, ProjectPolicy, Role, Rule, RuleOrigin,
     RuleSource, SandboxAction, SandboxActionKind,
 };
 use breacher_controller::Command;
+use common::*;
 
 fn planning(steps: Vec<Vec<breacher_contracts::Intent>>) -> Setup {
     Setup { steps, mode: Some(ApprovalMode::Plan), ..Setup::default() }

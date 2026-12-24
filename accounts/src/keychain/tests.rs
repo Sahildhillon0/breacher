@@ -276,7 +276,11 @@ async fn a_local_server_is_stored_without_a_secret_and_survives_a_restart() {
     assert_eq!(info.method, AuthMethod::Local);
     assert_eq!(info.hint.as_deref(), Some("http://localhost:1234/v1"));
     assert!(info.is_default);
-    assert_eq!(store.names(), vec!["breacher/_registry", "breacher/_registry/local"], "no secret entry for a local server");
+    assert_eq!(
+        store.names(),
+        vec!["breacher/_registry", "breacher/_registry/local"],
+        "no secret entry for a local server"
+    );
 
     let relaunched = over(&store, KeychainConfig::default());
     assert_eq!(relaunched.get(&local).await.unwrap(), credential);

@@ -4,8 +4,8 @@
 //! (the setup screen). No I/O here: the TUI loop reads and changes the accounts, and feeds the
 //! answers back.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::AccountRef;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::types_text;
 use crate::setup::{ModelPicker, SetupState, Source};
@@ -136,7 +136,11 @@ impl AccountsView {
 
     /// The account's models arrived (or why not): the picker opens with the ones that can use
     /// tools (the rest can't act).
-    pub(crate) fn models_arrived(&mut self, account: &AccountRef, result: Result<Vec<breacher_brain::ModelInfo>, String>) {
+    pub(crate) fn models_arrived(
+        &mut self,
+        account: &AccountRef,
+        result: Result<Vec<breacher_brain::ModelInfo>, String>,
+    ) {
         // The user may have left the listing while it ran.
         if !matches!(self.mode, Mode::LoadingModel(_)) {
             return;

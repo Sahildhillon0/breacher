@@ -13,11 +13,11 @@ mod tests;
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use futures::StreamExt;
 use breacher_contracts::{
     ActionId, Knowledge, KnowledgeEntry, KnowledgeError, Observation, OpenService, Outcome, Primer, Sandbox, Secret,
     ServiceEvent, ServiceSpec, SourceId, SourceInfo, SourceStatus, ToolSpec, WorkspaceInfo,
 };
+use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 

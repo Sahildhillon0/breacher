@@ -4,8 +4,8 @@
 //! it off there too, for this session. Connecting, disconnecting or retrying a server is the MCP
 //! client's lifecycle, which this panel doesn't have yet.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{SourceId, SourceStatus};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::policy_view::Tone;
 

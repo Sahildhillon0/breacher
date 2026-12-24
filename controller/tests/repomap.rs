@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{Rule, RuleOrigin, RuleSource, SandboxAction};
+use common::*;
 
 const MAP: &str = "src/core.rs:\n  1: fn core\n";
 const FIRST: &str = "Repo map of the workspace";

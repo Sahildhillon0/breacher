@@ -2,9 +2,9 @@
 //! model loaded with, the preset for it, and each setting, edited in place and saved with `s`.
 //! No I/O here: the TUI loop reads and saves, and feeds the answers back.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_brain::{EFFORTS, MAX_EXTRA_INSTRUCTIONS, Profile, ToolMode};
 use breacher_contracts::AccountRef;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::types_text;
 use crate::wiring::ProfileData;

@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use breacher_contracts::{ActionId, ActionRequest, ApprovalPort, ApprovedBy, Asking, Decision, Event, EventSink, Verdict};
+use breacher_contracts::{
+    ActionId, ActionRequest, ApprovalPort, ApprovedBy, Asking, Decision, Event, EventSink, Verdict,
+};
 use tokio::sync::{mpsc, oneshot};
 
 /// What the UI loop receives from the controller side.
@@ -38,7 +40,10 @@ pub(crate) enum UiEvent {
     /// A change on the accounts screen: what it did, or why it didn't.
     AccountsChanged(Result<String, String>),
     /// An account's models, to change its model, or why they can't be listed.
-    AccountModelsListed { account: breacher_contracts::AccountRef, result: Result<Vec<breacher_brain::ModelInfo>, String> },
+    AccountModelsListed {
+        account: breacher_contracts::AccountRef,
+        result: Result<Vec<breacher_brain::ModelInfo>, String>,
+    },
     /// An account's model was saved, or why not.
     AccountModelSaved(Result<crate::wiring::ModelSaved, String>),
     /// A local account's profile and what its server says, or why not.
@@ -144,7 +149,9 @@ impl PendingPlanApproval {
 
     /// A plan for tests, with the receiving end of its answer.
     #[cfg(test)]
-    pub(crate) fn for_test(plan: breacher_contracts::Plan) -> (Self, oneshot::Receiver<breacher_contracts::PlanVerdict>) {
+    pub(crate) fn for_test(
+        plan: breacher_contracts::Plan,
+    ) -> (Self, oneshot::Receiver<breacher_contracts::PlanVerdict>) {
         let (reply, answer) = oneshot::channel();
         (Self { plan, reply }, answer)
     }

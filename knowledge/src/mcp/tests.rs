@@ -242,8 +242,12 @@ async fn a_child_is_given_only_the_environment_it_was_told_to_have() {
 
 #[tokio::test]
 async fn a_program_that_does_not_exist_is_a_clear_error() {
-    let spec =
-        Spawn { program: "/nowhere/breacher-no-such-server".into(), args: vec![], cwd: std::env::temp_dir(), env: vec![] };
+    let spec = Spawn {
+        program: "/nowhere/breacher-no-such-server".into(),
+        args: vec![],
+        cwd: std::env::temp_dir(),
+        env: vec![],
+    };
     let err = Stdio::spawn(&spec, QUICK).err().expect("no such program");
     assert!(matches!(&err, McpError::Spawn { program, .. } if program.contains("breacher-no-such-server")), "{err:?}");
 }

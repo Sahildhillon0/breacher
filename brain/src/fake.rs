@@ -167,13 +167,13 @@ impl Brain for ScriptedBrain {
 
 #[cfg(test)]
 mod tests {
-    use futures::StreamExt;
     use breacher_contracts::AccountRef;
     use breacher_contracts::conformance::brain::run;
     use breacher_contracts::{
         Action, ActionId, ActionRequest, Brain, BrainEvent, Content, Context, Intent, KnowledgeAction, Message,
         Observation, Outcome, Role, SandboxAction, SessionId, SourceId, Timestamp,
     };
+    use futures::StreamExt;
 
     use super::ScriptedBrain;
 

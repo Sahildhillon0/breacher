@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{SearchHit, SessionId, SessionInfo, Timestamp};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::types_text;
 

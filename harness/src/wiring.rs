@@ -89,7 +89,8 @@ pub(crate) async fn store(fake: bool, path: Option<PathBuf>) -> (Arc<dyn Store>,
 pub(crate) async fn latest_session(store: &dyn Store, root: &Path) -> Result<Option<SessionId>, StoreError> {
     let sessions = store.list_sessions().await?;
     // Every launch starts a session; one nothing was said in isn't worth continuing.
-    let here = |s: &breacher_contracts::SessionInfo| same_directory(&s.workspace.root, root) && s.first_message.is_some();
+    let here =
+        |s: &breacher_contracts::SessionInfo| same_directory(&s.workspace.root, root) && s.first_message.is_some();
     Ok(sessions.into_iter().find(here).map(|s| s.id))
 }
 
@@ -1339,9 +1340,9 @@ fn config(settings: &Settings) -> AnthropicConfig {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crossterm::event::KeyCode;
     use breacher_brain::Replay;
     use breacher_controller::Command;
+    use crossterm::event::KeyCode;
     use tokio::time::{Duration, timeout};
 
     use super::*;
@@ -1429,7 +1430,8 @@ pub(crate) mod tests {
             started_at: breacher_contracts::Timestamp(0),
         };
         let id = store.create_session(started).await.unwrap().id;
-        let said = breacher_contracts::Message::text(breacher_contracts::Role::User, "hi", breacher_contracts::Timestamp(1));
+        let said =
+            breacher_contracts::Message::text(breacher_contracts::Role::User, "hi", breacher_contracts::Timestamp(1));
         store.append_message(&id, said).await.unwrap();
         assert_eq!(latest_session(&store, Path::new(r"c:\work\SITE")).await.unwrap(), Some(id));
         assert_eq!(latest_session(&store, Path::new(r"C:\Work\Other")).await.unwrap(), None);
@@ -1703,7 +1705,10 @@ pub(crate) mod tests {
             ScriptedBrain.describe()
         }
 
-        async fn think(&self, context: breacher_contracts::Context) -> Result<breacher_contracts::BrainStream, BrainError> {
+        async fn think(
+            &self,
+            context: breacher_contracts::Context,
+        ) -> Result<breacher_contracts::BrainStream, BrainError> {
             self.contexts.lock().unwrap().push(context.clone());
             ScriptedBrain.think(context).await
         }
@@ -1748,7 +1753,10 @@ pub(crate) mod tests {
             ScriptedBrain.describe()
         }
 
-        async fn think(&self, context: breacher_contracts::Context) -> Result<breacher_contracts::BrainStream, BrainError> {
+        async fn think(
+            &self,
+            context: breacher_contracts::Context,
+        ) -> Result<breacher_contracts::BrainStream, BrainError> {
             use breacher_contracts::{Action, ActionId, ActionRequest, BrainEvent, Intent, SandboxAction};
             self.contexts.lock().unwrap().push(context);
             let mut step = self.step.lock().unwrap();
@@ -1786,7 +1794,10 @@ pub(crate) mod tests {
             ScriptedBrain.describe()
         }
 
-        async fn think(&self, _context: breacher_contracts::Context) -> Result<breacher_contracts::BrainStream, BrainError> {
+        async fn think(
+            &self,
+            _context: breacher_contracts::Context,
+        ) -> Result<breacher_contracts::BrainStream, BrainError> {
             use breacher_contracts::{Action, ActionId, ActionRequest, BrainEvent, Intent, KnowledgeAction, SourceId};
             let mut step = self.step.lock().unwrap();
             *step += 1;
@@ -1998,7 +2009,10 @@ pub(crate) mod tests {
         drive(&mut app, &mut ui, &commands, "first, at home").await;
         for (account, text) in [(&work, "then at work"), (&openai, "and now OpenAI")] {
             let brain = models.brain_for(account).await.unwrap();
-            commands.send(Command::Switch(breacher_controller::Switch { account: account.clone(), brain })).await.unwrap();
+            commands
+                .send(Command::Switch(breacher_controller::Switch { account: account.clone(), brain }))
+                .await
+                .unwrap();
             drive(&mut app, &mut ui, &commands, text).await;
             assert_eq!(app.account.as_ref(), Some(account), "the status bar follows the switch");
         }
@@ -2068,7 +2082,10 @@ pub(crate) mod tests {
             ScriptedBrain.describe()
         }
 
-        async fn think(&self, context: breacher_contracts::Context) -> Result<breacher_contracts::BrainStream, BrainError> {
+        async fn think(
+            &self,
+            context: breacher_contracts::Context,
+        ) -> Result<breacher_contracts::BrainStream, BrainError> {
             use breacher_contracts::{Action, ActionId, ActionRequest, BrainEvent, Intent};
             self.contexts.lock().unwrap().push(context);
             let n = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2365,7 +2382,8 @@ pub(crate) mod tests {
         assert_eq!(sessions[0].first_message.as_deref(), Some("hello"));
         let stored = store_two.load_session(&id).await.unwrap();
         let appended = stored.messages.iter().any(|m| {
-            m.role == Role::User && matches!(&m.content, breacher_contracts::Content::Text { text } if text == "and now?")
+            m.role == Role::User
+                && matches!(&m.content, breacher_contracts::Content::Text { text } if text == "and now?")
         });
         assert!(appended, "appended to the same session");
         assert_eq!(stored.actions.len(), 6, "four before the quit, two after");
@@ -2487,7 +2505,8 @@ pub(crate) mod tests {
         let sandbox = app.sandbox.as_ref().expect("status");
         assert_eq!((sandbox.backend.as_str(), sandbox.isolated), ("host", false));
         let exec = app.activity.iter().find(|a| ui_kind(a) == "exec").expect("the command ran");
-        let Some(breacher_contracts::Outcome::Exec { stdout, .. }) = exec.observation.as_ref().map(|o| &o.outcome) else {
+        let Some(breacher_contracts::Outcome::Exec { stdout, .. }) = exec.observation.as_ref().map(|o| &o.outcome)
+        else {
             panic!("expected exec output, got {:?}", exec.observation)
         };
         // The fake echoes the command line back; a real shell runs `echo`.
@@ -2857,8 +2876,12 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let used =
-            breacher_contracts::Usage { input_tokens: 10, output_tokens: 2, cached_tokens: 0, cost_micro_usd: Some(30) };
+        let used = breacher_contracts::Usage {
+            input_tokens: 10,
+            output_tokens: 2,
+            cached_tokens: 0,
+            cost_micro_usd: Some(30),
+        };
         let record = breacher_contracts::UsageRecord {
             account: work.clone(),
             model: "m-1".into(),
@@ -3229,9 +3252,21 @@ pub(crate) mod tests {
             instructions: "x".into(),
             primer: breacher_contracts::Primer::default(),
             messages: vec![
-                breacher_contracts::Message::text(breacher_contracts::Role::User, &long, breacher_contracts::Timestamp(0)),
-                breacher_contracts::Message::text(breacher_contracts::Role::Agent, "ok", breacher_contracts::Timestamp(0)),
-                breacher_contracts::Message::text(breacher_contracts::Role::User, "and?", breacher_contracts::Timestamp(0)),
+                breacher_contracts::Message::text(
+                    breacher_contracts::Role::User,
+                    &long,
+                    breacher_contracts::Timestamp(0),
+                ),
+                breacher_contracts::Message::text(
+                    breacher_contracts::Role::Agent,
+                    "ok",
+                    breacher_contracts::Timestamp(0),
+                ),
+                breacher_contracts::Message::text(
+                    breacher_contracts::Role::User,
+                    "and?",
+                    breacher_contracts::Timestamp(0),
+                ),
             ],
             sandbox_actions: vec![],
             knowledge_tools: vec![],

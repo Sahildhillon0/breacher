@@ -3,8 +3,8 @@
 //! removed and commands edited, reject it, or send feedback for a new plan. No I/O: the answer
 //! goes back through the pending approval.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{Plan, PlanStep, PlanVerdict};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::types_text;
 

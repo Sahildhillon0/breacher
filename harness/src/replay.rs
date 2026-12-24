@@ -8,11 +8,11 @@
 //! ends, `space`/`b` a screen on or back (a step can be taller than the screen), `esc` (or `q`)
 //! close.
 
-use crossterm::event::{KeyCode, KeyEvent};
 use breacher_contracts::{
     ActionRecord, ActionRequest, ApprovedBy, Content, Message, NetRequest, PlanStep, Role, SessionRecord, Timestamp,
     Verdict,
 };
+use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::audit::{result_words, unfinished};
 use crate::policy_view::Tone;

@@ -8,12 +8,12 @@ mod common;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
-use futures::StreamExt;
 use breacher_contracts::{
     DomainRule, NetRequest, NetResult, NetworkAccess, NetworkPolicy, Observation, Outcome, Sandbox, SandboxAction,
     SandboxEvent, ServiceEvent, ServiceSpec,
 };
 use breacher_sandbox::bwrap::BwrapSandbox;
+use futures::StreamExt;
 
 use common::{Scratch, config, exec, run, sandbox, sandbox_with, sh, sh_out};
 

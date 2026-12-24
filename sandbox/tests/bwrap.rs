@@ -8,9 +8,9 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{Scratch, exec, run, sh, sh_out};
 use breacher_contracts::{Outcome, Sandbox, SandboxAction, SandboxActionKind, SandboxError};
 use breacher_sandbox::bwrap::{BwrapConfig, BwrapSandbox};
+use common::{Scratch, exec, run, sh, sh_out};
 
 #[tokio::test]
 async fn it_describes_itself_as_isolated() {

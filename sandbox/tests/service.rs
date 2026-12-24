@@ -7,9 +7,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use breacher_contracts::{OpenService, Sandbox, ServiceEvent, ServiceSpec};
 use breacher_sandbox::bwrap::BwrapSandbox;
+use futures::StreamExt;
 
 use common::{Scratch, sandbox};
 

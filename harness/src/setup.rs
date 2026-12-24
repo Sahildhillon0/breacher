@@ -8,10 +8,10 @@
 //! No I/O here: keys produce [`Effect`]s the UI loop carries out, and results come back through
 //! [`Setup::models_listed`] and [`Setup::failed`].
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_accounts::methods::anthropic;
 use breacher_brain::ModelInfo;
 use breacher_contracts::Secret;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zeroize::Zeroizing;
 
 use crate::app::{Effect, types_text};

@@ -305,7 +305,10 @@ pub(crate) fn git(found: Option<PathBuf>) -> Check {
 }
 
 fn service(running: bool) -> Check {
-    Check::ok("service", if running { "a background service is running (breacher --stop ends it)" } else { "not running" })
+    Check::ok(
+        "service",
+        if running { "a background service is running (breacher --stop ends it)" } else { "not running" },
+    )
 }
 
 /// The first `program` on `PATH` (with Windows' executable extensions).

@@ -506,7 +506,8 @@ pub(crate) fn remove_leftovers() {
 fn remove_leftovers_in(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let ours = |base: &&str| was_aside(&name.to_string_lossy(), if *base == "breacher" { "breacher.exe" } else { base });
+        let ours =
+            |base: &&str| was_aside(&name.to_string_lossy(), if *base == "breacher" { "breacher.exe" } else { base });
         if FILES.iter().any(ours) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -542,7 +543,8 @@ mod tests {
     #[test]
     fn the_check_can_be_turned_off() {
         let none = |_: &str| None;
-        let set = |value: &'static str| move |name: &str| (name == "BREACHER_NO_UPDATE_CHECK").then(|| value.to_string());
+        let set =
+            |value: &'static str| move |name: &str| (name == "BREACHER_NO_UPDATE_CHECK").then(|| value.to_string());
         assert!(enabled(false, false, &none));
         assert!(!enabled(true, false, &none), "never in the demo");
         assert!(!enabled(false, true, &none), "update_check = false");
@@ -648,7 +650,11 @@ mod tests {
 
     #[test]
     fn breacher_itself_is_swapped_in_last() {
-        assert_eq!(FILES.last(), Some(&"breacher"), "a failure part-way leaves the old breacher with new helpers at worst");
+        assert_eq!(
+            FILES.last(),
+            Some(&"breacher"),
+            "a failure part-way leaves the old breacher with new helpers at worst"
+        );
     }
 
     /// What `breacher update` does to itself on Windows: the executable is replaced while it runs.

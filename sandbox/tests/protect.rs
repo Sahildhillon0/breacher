@@ -9,10 +9,10 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Scratch, run, sandbox, sh, sh_out};
-use futures::StreamExt;
 use breacher_contracts::{Outcome, ProtectionKind, Sandbox, SandboxAction, SandboxEvent, TerminalEvent, TerminalSize};
 use breacher_sandbox::bwrap::BwrapSandbox;
+use common::{Scratch, run, sandbox, sh, sh_out};
+use futures::StreamExt;
 
 const SQL: &str = "create table t (id int);\n";
 

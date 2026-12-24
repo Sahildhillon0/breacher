@@ -13,8 +13,8 @@
 
 use std::borrow::Cow;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::TerminalSize;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -397,13 +397,15 @@ impl TerminalPane {
     fn above(&mut self, row: usize) -> String {
         let (page, mut text) = (self.scrolled(), String::new());
         let mut back = page + 1;
-        while row == 0 {
-            self.parser.set_scrollback(back);
-            if self.scrolled() != back || !self.wraps(0) {
-                break;
+        if row == 0 {
+            loop {
+                self.parser.set_scrollback(back);
+                if self.scrolled() != back || !self.wraps(0) {
+                    break;
+                }
+                text.insert_str(0, &self.rows()[0]);
+                back += 1;
             }
-            text.insert_str(0, &self.rows()[0]);
-            back += 1;
         }
         self.parser.set_scrollback(page);
         text

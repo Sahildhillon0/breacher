@@ -571,8 +571,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_scripted_terminal_echoes_answers_stty_and_exits() {
-        use futures::StreamExt;
         use breacher_contracts::{TerminalEvent, TerminalSize};
+        use futures::StreamExt;
 
         let sandbox = FakeSandbox::default();
         let mut open = sandbox.open_terminal(TerminalSize { cols: 90, rows: 20 }).await.expect("open");

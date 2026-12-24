@@ -3384,7 +3384,9 @@ impl Sandbox for UndoSandbox {
     async fn execute(&self, id: ActionId, action: SandboxAction) -> Result<Observation, SandboxError> {
         self.log.lock().unwrap().push(format!("execute {}", id.as_str()));
         let outcome = match action {
-            SandboxAction::Exec { background: true, .. } => Outcome::Started { job: breacher_contracts::JobId::new("j1") },
+            SandboxAction::Exec { background: true, .. } => {
+                Outcome::Started { job: breacher_contracts::JobId::new("j1") }
+            }
             SandboxAction::Exec { command, .. } => {
                 Outcome::Exec { exit_code: Some(0), stdout: command, stderr: String::new() }
             }
@@ -3578,7 +3580,10 @@ async fn undo_restores_between_turns_and_tells_the_agent_once() {
     let rig = Rig::start(brain.clone(), ScriptedApprovals::allowing(), sandbox.clone(), 8).await;
     rig.turn("go").await;
     let to = breacher_contracts::CheckpointId::new("c2");
-    rig.tx.send(Command::Undo { to: to.clone(), seen: Some(breacher_contracts::CheckpointId::new("c4")) }).await.unwrap();
+    rig.tx
+        .send(Command::Undo { to: to.clone(), seen: Some(breacher_contracts::CheckpointId::new("c4")) })
+        .await
+        .unwrap();
     rig.sink.wait(1, |e| matches!(e, Event::Restored { .. })).await;
     let log = sandbox.log();
     assert_eq!(&log[log.len() - 2..], ["checkpoint c5", "restore c2"], "the undo can itself be undone");

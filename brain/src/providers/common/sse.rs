@@ -65,7 +65,10 @@ impl SseParser {
 /// A provider's decoder: SSE events in, brain events out.
 pub(crate) trait Decode: Send + 'static {
     /// One event's `data` (and its `event:` name, for providers that use it).
-    fn on_event(&mut self, event: &SseEvent) -> Vec<Result<breacher_contracts::BrainEvent, breacher_contracts::BrainError>>;
+    fn on_event(
+        &mut self,
+        event: &SseEvent,
+    ) -> Vec<Result<breacher_contracts::BrainEvent, breacher_contracts::BrainError>>;
     /// The body ended.
     fn on_end(&mut self) -> Vec<Result<breacher_contracts::BrainEvent, breacher_contracts::BrainError>>;
     /// Nothing more will come.
@@ -77,8 +80,8 @@ pub(crate) fn decode<D: Decode>(
     body: futures::stream::BoxStream<'static, Result<bytes::Bytes, String>>,
     decoder: D,
 ) -> breacher_contracts::BrainStream {
-    use futures::StreamExt;
     use breacher_contracts::{BrainError, BrainEvent};
+    use futures::StreamExt;
     use std::collections::VecDeque;
 
     struct State<D> {

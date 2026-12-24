@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
-use common::*;
 use breacher_contracts::{Outcome, Sandbox, SandboxAction};
+use common::*;
 use std::task::{Context, Waker};
 use std::time::Instant;
 

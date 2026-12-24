@@ -44,7 +44,11 @@ impl Service {
     }
 
     fn spawn(data: &Path) -> Child {
-        breacher(data, &["--serve", "--fake"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("breacher runs")
+        breacher(data, &["--serve", "--fake"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("breacher runs")
     }
 
     /// Where the service keeps its socket or pipe file, with HOME, XDG_DATA_HOME and

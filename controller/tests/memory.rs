@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{Action, ActionId, ActionRequest, ApprovalMode, Intent, KnowledgeAction, Outcome, SourceId};
+use common::*;
 
 const KEY_ID: &str = "AKIAIOSFODNN7EXAMPLE";
 

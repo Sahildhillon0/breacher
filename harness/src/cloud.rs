@@ -5,9 +5,9 @@
 //!
 //! The setup form is here too: no I/O, keys in and an [`Effect`] out.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_accounts::cloud::{AZURE, BEDROCK, VERTEX};
 use breacher_brain::{AnthropicConfig, GeminiConfig, OpenAiConfig};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{Effect, types_text};

@@ -7,10 +7,10 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
-use futures::stream::BoxStream;
 use breacher_contracts::{JobId, Outcome, Sandbox, SandboxAction, SandboxEvent};
 use breacher_sandbox::bwrap::BwrapSandbox;
+use futures::StreamExt;
+use futures::stream::BoxStream;
 
 use common::{Scratch, config, run, sandbox, sandbox_with, sh, sh_out};
 

@@ -638,12 +638,12 @@ where
 /// without one (`None`) is a service that crashed or was killed, never a detach.
 fn last_words(message: Option<&ServerMessage>) -> io::Result<&'static str> {
     match message {
-        Some(ServerMessage::Detached) => {
-            Ok("detached; the sessions keep running (`breacher --attach` joins them again, `breacher --stop` ends them)")
-        }
-        Some(ServerMessage::Stopping) => {
-            Ok("the Breacher service was stopped, and its sessions with it (`breacher --continue` reopens the last one)")
-        }
+        Some(ServerMessage::Detached) => Ok(
+            "detached; the sessions keep running (`breacher --attach` joins them again, `breacher --stop` ends them)",
+        ),
+        Some(ServerMessage::Stopping) => Ok(
+            "the Breacher service was stopped, and its sessions with it (`breacher --continue` reopens the last one)",
+        ),
         _ => Err(io::Error::other(
             "the Breacher service ended unexpectedly, and its sessions with it (`breacher --continue` reopens the last one)",
         )),

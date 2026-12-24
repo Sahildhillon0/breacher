@@ -3,8 +3,8 @@
 //! files waiting for the user. No I/O here: reading is in [`crate::policy`], applying in the
 //! TUI loop.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{ProjectPolicy, Protection, ProtectionKind, Rule, RuleOrigin, RuleSource};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::policy::Sources;
 

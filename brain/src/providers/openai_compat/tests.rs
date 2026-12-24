@@ -357,8 +357,10 @@ async fn an_answer_with_nothing_in_it_is_said_not_passed_off_as_done() {
     assert!(matches!(items.last(), Some(Err(BrainError::Provider(why))) if why.contains("no text")), "{items:?}");
     assert!(items.contains(&Ok(LOCAL_USAGE)), "its usage is still counted");
     // After a tool's result, the model may have had nothing to add: the turn ends, but not as "done".
-    let observation =
-        breacher_contracts::Observation::new(ActionId::new("c1"), breacher_contracts::Outcome::Text { content: "ok".into() });
+    let observation = breacher_contracts::Observation::new(
+        ActionId::new("c1"),
+        breacher_contracts::Outcome::Text { content: "ok".into() },
+    );
     let mut worked = hello();
     let request = ActionRequest { id: ActionId::new("c1"), action: exec("ls"), reason: None };
     for (role, content) in
@@ -1370,7 +1372,9 @@ async fn a_prompted_model_gets_its_tools_in_words_and_its_json_block_is_the_call
     let Intent::Act { request } = &said[1] else { panic!("{said:?}") };
     assert_eq!(
         request.action,
-        breacher_contracts::Action::Sandbox { action: breacher_contracts::SandboxAction::ReadFile { path: "a.rs".into() } }
+        breacher_contracts::Action::Sandbox {
+            action: breacher_contracts::SandboxAction::ReadFile { path: "a.rs".into() }
+        }
     );
     assert!(request.id.as_str().starts_with("prompted-"));
     assert_eq!(said.len(), 2, "a call, so not done");

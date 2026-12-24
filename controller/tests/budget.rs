@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{ActionId, Budgets, Content, Event, Intent, Limit, Message, ProjectPolicy, RuleOrigin};
+use common::*;
 
 /// Ten steps that each run a command: more than the old built-in cap of eight.
 fn acting() -> Vec<Vec<Intent>> {

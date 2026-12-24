@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{Intent, Outcome, ProjectPolicy, Rule, RuleOrigin, RuleSource, SandboxAction, SourceId};
 use breacher_controller::Command;
+use common::*;
 
 fn rule(pattern: &str) -> Rule {
     Rule {

@@ -158,7 +158,8 @@ mod tests {
 
     #[test]
     fn a_resumed_session_goes_on_from_what_it_had_spent() {
-        let mut row = breacher_contracts::AccountUsage::new(breacher_contracts::AccountRef::new("anthropic", "default"));
+        let mut row =
+            breacher_contracts::AccountUsage::new(breacher_contracts::AccountRef::new("anthropic", "default"));
         row.add(Some(&usage(600, 100, Some(1_500_000))));
         let budgets =
             Budgets { tokens_per_session: limit(1_000), cost_per_session: limit(2_000_000), ..Budgets::default() };

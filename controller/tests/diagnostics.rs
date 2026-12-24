@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{ApprovalMode, ChecksOutcome, Edit, Event, Outcome, Position, SandboxAction};
+use common::*;
 use tokio::time::Duration;
 
 const CHECK: &str = "language server diagnostics";

@@ -23,7 +23,8 @@ fn say(app: &mut App, role: Role, text: &str) {
 
 fn long_session(messages: usize) -> App {
     let mut app = App::new(false);
-    let paragraph = "Breacher reads the file, changes one line, and runs the checks again before it answers. ".repeat(12);
+    let paragraph =
+        "Breacher reads the file, changes one line, and runs the checks again before it answers. ".repeat(12);
     for n in 0..messages {
         say(&mut app, if n % 2 == 0 { Role::User } else { Role::Agent }, &format!("{n} {paragraph}"));
     }

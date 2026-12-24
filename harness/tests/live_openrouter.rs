@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use futures::StreamExt;
 use breacher_accounts::{KeychainConfig, KeychainCredentials};
 use breacher_brain::{OpenAiCompatBrain, OpenAiCompatConfig};
 use breacher_contracts::conformance::brain::run;
@@ -16,6 +15,7 @@ use breacher_contracts::{
     AccountRef, Brain, BrainEvent, Content, Context, Intent, Limits, Message, Observation, Outcome, Primer, Role,
     SandboxActionKind, SessionId, Timestamp,
 };
+use futures::StreamExt;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "calls OpenRouter with the account stored in the OS keychain"]

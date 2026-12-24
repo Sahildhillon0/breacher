@@ -27,9 +27,12 @@ const JOB_PATIENCE: Duration = Duration::from_secs(20);
 
 fn sample(kind: SandboxActionKind) -> SandboxAction {
     match kind {
-        SandboxActionKind::Exec => {
-            SandboxAction::Exec { command: "echo breacher".into(), cwd: None, timeout_ms: Some(5_000), background: false }
-        }
+        SandboxActionKind::Exec => SandboxAction::Exec {
+            command: "echo breacher".into(),
+            cwd: None,
+            timeout_ms: Some(5_000),
+            background: false,
+        },
         SandboxActionKind::ReadFile => SandboxAction::ReadFile { path: "conformance/hello.txt".into() },
         SandboxActionKind::WriteFile => {
             SandboxAction::WriteFile { path: "conformance/hello.txt".into(), content: "hello breacher\n".into() }
@@ -776,8 +779,9 @@ async fn a_service_echoes_input_and_ends(sandbox: &dyn Sandbox) {
     assert!(service.write(b"late\n").await.is_err(), "a closed service's write must fail");
     service.close().await.expect("closing a closed service does nothing");
     // A program that isn't there fails at once, or starts and ends at once saying so — never a hang.
-    if let Ok(OpenService { events: mut gone, .. }) =
-        sandbox.start_service(ServiceSpec { program: "breacher-no-such-program".into(), args: vec![], env: vec![] }).await
+    if let Ok(OpenService { events: mut gone, .. }) = sandbox
+        .start_service(ServiceSpec { program: "breacher-no-such-program".into(), args: vec![], env: vec![] })
+        .await
     {
         wait_service_closed(&mut gone, "a missing program's service must end").await;
     }

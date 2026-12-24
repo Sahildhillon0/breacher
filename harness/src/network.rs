@@ -4,9 +4,9 @@
 
 use std::collections::VecDeque;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{DomainRule, NetRequest, NetworkAccess, NetworkPolicy};
 use breacher_sandbox::network::{PRESETS, Preset};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::types_text;
 

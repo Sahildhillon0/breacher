@@ -5,12 +5,12 @@
 
 mod common;
 
-use common::*;
 use breacher_contracts::{
     ApprovalMode, ApprovedBy, ChecksOutcome, Content, Event, Outcome, ProjectPolicy, Rule, RuleOrigin, RuleSource,
     SandboxAction, Verdict,
 };
 use breacher_controller::{CheckBudget, Command, ControllerConfig, StillConfirmed};
+use common::*;
 use tokio::time::Duration;
 
 fn checks(commands: &[&str]) -> Box<dyn FnOnce(&mut ControllerConfig)> {

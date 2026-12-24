@@ -279,7 +279,10 @@ mod tests {
         let why = files.finish(&record, Some(&[]), ExitCode::SUCCESS).unwrap_err();
         assert!(why.starts_with("the patch could not be made: "), "{why}");
         let summary = fs::read_to_string(out.join("summary.md")).unwrap();
-        assert!(summary.starts_with("## Breacher CI: failed: no patch") && summary.contains("SHA-256 head"), "{summary}");
+        assert!(
+            summary.starts_with("## Breacher CI: failed: no patch") && summary.contains("SHA-256 head"),
+            "{summary}"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

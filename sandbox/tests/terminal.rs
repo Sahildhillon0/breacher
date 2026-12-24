@@ -9,12 +9,12 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use breacher_contracts::{
     DomainRule, JobId, NetResult, NetworkPolicy, OpenTerminal, Outcome, Sandbox, SandboxAction, SandboxError,
     SandboxEvent, TerminalEvent, TerminalSize,
 };
 use breacher_sandbox::bwrap::BwrapSandbox;
+use futures::StreamExt;
 
 use common::{Scratch, exec, policy_sandbox, run, sh, sh_out};
 

@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use futures::executor::block_on;
 use breacher_contracts::conformance::store::run;
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, Content, Message, NewSession, Observation, Outcome,
     ProviderId, Role, SandboxAction, Store, StoreError, Timestamp, Verdict, WorkspaceInfo,
 };
+use futures::executor::block_on;
 
 use super::{SqliteStore, latest};
 
@@ -162,7 +162,8 @@ async fn a_version_1_file_gains_usage_and_keeps_its_sessions() {
         tx.commit().unwrap();
     }
     let account = new_session(7).account;
-    let usage = breacher_contracts::Usage { input_tokens: 3, output_tokens: 4, cached_tokens: 0, cost_micro_usd: Some(5) };
+    let usage =
+        breacher_contracts::Usage { input_tokens: 3, output_tokens: 4, cached_tokens: 0, cost_micro_usd: Some(5) };
     {
         let store = SqliteStore::open(scratch.db()).await.unwrap();
         assert_eq!(user_version(&scratch.db()), latest());
@@ -277,14 +278,15 @@ async fn two_connections_write_at_once() {
     let second = Arc::new(SqliteStore::open(scratch.db()).await.unwrap());
     let a = first.create_session(new_session(1)).await.unwrap().id;
     let b = second.create_session(new_session(2)).await.unwrap().id;
-    let write = |store: Arc<SqliteStore>, mine: breacher_contracts::SessionId, shared: breacher_contracts::SessionId| {
-        tokio::spawn(async move {
-            for i in 0..100 {
-                store.append_message(&mine, user(&format!("own {i}"))).await.unwrap();
-                store.append_message(&shared, user(&format!("shared {i}"))).await.unwrap();
-            }
-        })
-    };
+    let write =
+        |store: Arc<SqliteStore>, mine: breacher_contracts::SessionId, shared: breacher_contracts::SessionId| {
+            tokio::spawn(async move {
+                for i in 0..100 {
+                    store.append_message(&mine, user(&format!("own {i}"))).await.unwrap();
+                    store.append_message(&shared, user(&format!("shared {i}"))).await.unwrap();
+                }
+            })
+        };
     let (x, y) = (write(first.clone(), a.clone(), b.clone()), write(second.clone(), b.clone(), a.clone()));
     x.await.unwrap();
     y.await.unwrap();

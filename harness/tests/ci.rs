@@ -156,8 +156,11 @@ fn the_action_can_stage_a_binary_patch_byte_for_byte() {
     fs::write(repo.join("image.bin"), bytes).unwrap();
     let output = scratch.run().args(["hi", "--steps", "3"]).output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let applied =
-        Command::new("git").current_dir(&repo).args(["apply", "--cached", ".breacher-ci/changes.patch"]).output().unwrap();
+    let applied = Command::new("git")
+        .current_dir(&repo)
+        .args(["apply", "--cached", ".breacher-ci/changes.patch"])
+        .output()
+        .unwrap();
     assert!(applied.status.success(), "{applied:?}");
     let staged = Command::new("git").current_dir(repo).args(["show", ":image.bin"]).output().unwrap();
     assert!(staged.status.success());

@@ -4,8 +4,8 @@
 //! app applies each toggle to both); `[knowledge.<id>]` in `config.toml` is how a choice is
 //! kept across sessions.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use breacher_contracts::{SourceId, SourceInfo, SourceStatus};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::policy_view::Tone;
 

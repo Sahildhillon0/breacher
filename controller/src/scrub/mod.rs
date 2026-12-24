@@ -13,8 +13,8 @@ mod tests;
 
 use std::sync::RwLock;
 
-use hmac::{Hmac, Mac};
 use breacher_contracts::SecretFingerprints;
+use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
 /// What opens and closes a placeholder: characters no key, URL or code uses.

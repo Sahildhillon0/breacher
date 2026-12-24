@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::{Scratch, is_failed, next_id, run, sh_out};
 use breacher_contracts::{Edit, Outcome, Sandbox, SandboxAction};
+use common::{Scratch, is_failed, next_id, run, sh_out};
 
 /// `<base>/outside` (a host directory the sandbox can't see but a link can name) with a secret.
 fn outside(scratch: &Scratch) -> std::path::PathBuf {

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use breacher_contracts::RedactionSource;
 use breacher_contracts::{
     AccountRef, Action, ActionRequest, ApprovalMode, BrainInfo, ChecksOutcome, Content, Event, Observation, Outcome,
@@ -14,6 +13,7 @@ use breacher_contracts::{
 };
 use breacher_controller::scrub::{Found, Scrubber};
 use breacher_controller::{Command, UserMessage};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::plan_view::PlanView;
 use crate::ports::{AutoApprove, PendingApproval, PendingPlanApproval};
@@ -1608,7 +1608,11 @@ impl App {
     }
 
     /// What a checkpoint comes before, in words: an action, the start of a turn, or an undo.
-    fn checkpoint_label(&self, turn: &breacher_contracts::TurnId, before: Option<&breacher_contracts::ActionId>) -> String {
+    fn checkpoint_label(
+        &self,
+        turn: &breacher_contracts::TurnId,
+        before: Option<&breacher_contracts::ActionId>,
+    ) -> String {
         if let Some(id) = before {
             return match self.activity.iter().rev().find(|a| &a.request.id == id) {
                 Some(activity) => {
@@ -2298,7 +2302,9 @@ impl App {
         if files > 0 && policy.problems.is_empty() {
             let protect = policy.protect.len();
             let kept = match &protection {
-                Some(Ok(p)) if p.how == breacher_contracts::ProtectionKind::ReadOnlyMounts => "read-only in the sandbox",
+                Some(Ok(p)) if p.how == breacher_contracts::ProtectionKind::ReadOnlyMounts => {
+                    "read-only in the sandbox"
+                }
                 _ if protect > 0 => "refused at the gate only: commands here can still change them",
                 _ => "",
             };
@@ -2969,7 +2975,9 @@ fn thinking_dots(spinner: usize) -> &'static str {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use breacher_contracts::{Action, ActionId, Message, SandboxAction, SourceId, SourceStatus, Timestamp, TurnId, Usage};
+    use breacher_contracts::{
+        Action, ActionId, Message, SandboxAction, SourceId, SourceStatus, Timestamp, TurnId, Usage,
+    };
 
     use super::*;
     use crate::setup::{KeyForm, Step};
@@ -4459,7 +4467,7 @@ pub(crate) mod tests {
             app.apply(Event::SourceStatus { source: SourceInfo { id: SourceId::new(id), name: id.into(), status } });
         }
         let sources = Arc::new(breacher_knowledge::Sources::new(vec![
-            Arc::new(breacher_knowledge::fake::FakeKnowledge) as Arc<dyn breacher_contracts::Knowledge>
+            Arc::new(breacher_knowledge::fake::FakeKnowledge) as Arc<dyn breacher_contracts::Knowledge>,
         ]));
         app.knowledge_details.insert(SourceId::new("notes"), "/somewhere".into());
         app.knowledge_sources = Some(Arc::clone(&sources));
@@ -4485,7 +4493,7 @@ pub(crate) mod tests {
             app.apply(Event::SourceStatus { source: SourceInfo { id: SourceId::new(id), name: id.into(), status } });
         }
         let sources = Arc::new(breacher_knowledge::Sources::new(vec![
-            Arc::new(breacher_knowledge::fake::FakeKnowledge) as Arc<dyn breacher_contracts::Knowledge>
+            Arc::new(breacher_knowledge::fake::FakeKnowledge) as Arc<dyn breacher_contracts::Knowledge>,
         ]));
         app.knowledge_sources = Some(Arc::clone(&sources));
         type_text(&mut app, "/mcp");
@@ -4784,7 +4792,9 @@ pub(crate) mod tests {
         for (answer, expected) in [('y', Verdict::Allow), ('n', Verdict::Deny("denied by the user".into()))] {
             let asking = {
                 let approvals = approvals.clone();
-                tokio::spawn(async move { approvals.ask(&request("a1"), "why", breacher_contracts::Asking::ByMode).await })
+                tokio::spawn(
+                    async move { approvals.ask(&request("a1"), "why", breacher_contracts::Asking::ByMode).await },
+                )
             };
             let Some(UiEvent::Approval(prompt)) = rx.recv().await else { panic!("expected a prompt") };
             app.ask(prompt);
@@ -4848,7 +4858,11 @@ pub(crate) mod tests {
         assert!(app.undo.is_none());
         type_text(&mut app, "/undo");
         let effects = app.handle_key(key(KeyCode::Enter));
-        assert_eq!(effects, vec![Effect::UndoDiff(breacher_contracts::CheckpointId::new("c2"))], "not sent as a message");
+        assert_eq!(
+            effects,
+            vec![Effect::UndoDiff(breacher_contracts::CheckpointId::new("c2"))],
+            "not sent as a message"
+        );
         assert!(app.input.is_empty() && app.undo.is_some());
     }
 

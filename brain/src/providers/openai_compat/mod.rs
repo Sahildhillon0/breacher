@@ -198,7 +198,10 @@ impl OpenAiCompatConfig {
             max_output_tokens: 8_192,
             context_window: 128_000,
             read_timeout: transport::READ_TIMEOUT,
-            headers: vec![("http-referer".into(), BREACHER_URL.into()), ("x-openrouter-title".into(), "Breacher".into())],
+            headers: vec![
+                ("http-referer".into(), BREACHER_URL.into()),
+                ("x-openrouter-title".into(), "Breacher".into()),
+            ],
             reports_cost: true,
             key_check: Some("key".into()),
             ..Self::new("openrouter", model)

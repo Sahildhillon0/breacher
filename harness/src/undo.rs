@@ -11,8 +11,8 @@
 //! It is a small, replaceable piece: the harness's command system (Stage 12) sends `/undo` here,
 //! and `/index` to CodeGraph.
 
-use crossterm::event::{KeyCode, KeyEvent};
 use breacher_contracts::{CheckpointId, WorkspaceDiff};
+use crossterm::event::{KeyCode, KeyEvent};
 
 /// One checkpoint the controller took, with what it was taken before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,8 +211,8 @@ pub(crate) fn what_undo_does(change: &breacher_contracts::FileChange) -> &'stati
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::KeyModifiers;
     use breacher_contracts::{EntryState, FileChange};
+    use crossterm::event::KeyModifiers;
 
     use super::*;
 
