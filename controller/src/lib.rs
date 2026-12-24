@@ -48,11 +48,11 @@ use tokio::sync::{mpsc, watch};
 
 use breacher_contracts::{
     AccountRef, Action, ActionId, ActionRecord, ActionRequest, ApprovalMode, ApprovalPort, ApprovedBy, Asking, Brain,
-    BrainEvent, CheckpointId, ChecksOutcome, Content, Context, Decision, EngagementId, Event, EventSink, Intent, JobId,
-    Knowledge, KnowledgeAction, Limits, Message, NetworkAccess, NetworkPolicy, NewSession, Observation, Outcome, Plan,
-    PlanOutcome, PlanVerdict, Primer, ProjectPolicy, RedactionSource, Role, Sandbox, SandboxAction, SandboxError,
-    SandboxEvent, SessionId, SessionInfo, SourceId, Store, StoreError, Timestamp, ToolSpec, TurnId, Usage, UsageRecord,
-    Verdict, WorkerPlace, Workers, WorkspaceDiff, WorkspaceInfo,
+    BrainEvent, CheckpointId, ChecksOutcome, Content, Context, Decision, EngagementId, Event, EventSink, EvidenceKind,
+    FlagFormat, Intent, JobId, Knowledge, KnowledgeAction, Limits, Message, NetworkAccess, NetworkPolicy, NewEvidence,
+    NewSession, Observation, Outcome, Plan, PlanOutcome, PlanVerdict, Primer, ProjectPolicy, RedactionSource, Role,
+    Sandbox, SandboxAction, SandboxError, SandboxEvent, SessionId, SessionInfo, SourceId, Store, StoreError, Timestamp,
+    ToolSpec, TurnId, Usage, UsageRecord, Verdict, WorkerPlace, Workers, WorkspaceDiff, WorkspaceInfo,
 };
 
 pub use checks::CheckBudget;
@@ -292,6 +292,10 @@ pub struct ControllerConfig {
     /// The engagement new sessions belong to (Stage 18, #19), its workers' included. Resuming a
     /// session replaces it with that session's own.
     pub engagement: Option<EngagementId>,
+    /// How a CTF flag looks (Stage 21, #24): when it and [`Self::engagement`] are both set, the
+    /// controller scans each action's output for the pattern and records a match as evidence. A
+    /// malformed pattern is reported once and then ignored.
+    pub flag_format: Option<FlagFormat>,
 }
 
 impl ControllerConfig {
@@ -321,6 +325,7 @@ impl ControllerConfig {
             own_sources: Vec::new(),
             workers: None,
             engagement: None,
+            flag_format: None,
         }
     }
 }
@@ -514,6 +519,11 @@ pub struct Controller {
     lead_mode: Option<Arc<std::sync::Mutex<ApprovalMode>>>,
     /// Whether the user was asked about this worker and agreed to its writes and commands.
     agreed: bool,
+    /// The engagement's flag pattern, compiled once (Stage 21, #24); `None` when none is set or it
+    /// was malformed.
+    flag_regex: Option<regex::Regex>,
+    /// Flag values already recorded as evidence this session, so the same one isn't recorded twice.
+    flags_found: HashSet<String>,
 }
 
 impl Controller {
@@ -527,7 +537,20 @@ impl Controller {
         events: Arc<dyn EventSink>,
         config: ControllerConfig,
     ) -> Self {
-        Self {
+        // The flag pattern is compiled once (Stage 21, #24). A malformed one is reported and then
+        // ignored, so a bad engagement setting never crashes the loop.
+        let mut flag_error = None;
+        let flag_regex = config.flag_format.as_ref().and_then(|format| match regex::Regex::new(&format.pattern) {
+            Ok(regex) => Some(regex),
+            Err(err) => {
+                flag_error = Some(format!(
+                    "the engagement's flag pattern `{}` is not a valid regex, so flags won't be recognised: {err}",
+                    format.pattern
+                ));
+                None
+            }
+        });
+        let controller = Self {
             brain,
             sandbox,
             store,
@@ -559,7 +582,13 @@ impl Controller {
             cut_short: None,
             lead_mode: None,
             agreed: false,
+            flag_regex,
+            flags_found: HashSet::new(),
+        };
+        if let Some(message) = flag_error {
+            controller.emit(Event::Error { turn: None, message });
         }
+        controller
     }
 
     /// Creates a session, gathers the primer and emits the session start events.
@@ -2494,6 +2523,45 @@ impl Controller {
         let message = Message { role: Role::Observation, content, at: self.now() };
         self.record_message(turn, message, false).await;
         self.record_action(turn, &request, verdict, approved, &observation, checkpoint).await;
+        self.scan_for_flags(turn, &observation).await;
+    }
+
+    /// Looks for CTF flags in an action's textual output (Stage 21, #24): when the engagement has a
+    /// flag pattern, every new match is recorded as evidence and surfaced to the user and the agent.
+    /// The same flag value is never recorded twice.
+    ///
+    /// The notice goes through [`Self::notes`] (given at the agent's next step, and announced to the
+    /// UI then), never recorded here: a system message between an action and the next action's result
+    /// of the same step would split a tool call from its result (D-028).
+    async fn scan_for_flags(&mut self, turn: &TurnId, observation: &Observation) {
+        let (Some(regex), Some(engagement)) = (&self.flag_regex, self.config.engagement.clone()) else { return };
+        let text = match &observation.outcome {
+            Outcome::Exec { stdout, stderr, .. } => format!("{stdout}\n{stderr}"),
+            Outcome::Text { content } => content.clone(),
+            _ => return,
+        };
+        // Distinct new matches, in the order they appear.
+        let mut new_flags: Vec<String> = Vec::new();
+        for found in regex.find_iter(&text) {
+            let value = found.as_str().to_string();
+            if self.flags_found.contains(&value) || new_flags.contains(&value) {
+                continue;
+            }
+            new_flags.push(value);
+        }
+        for value in new_flags {
+            self.flags_found.insert(value.clone());
+            let kind = EvidenceKind::Flag { value: value.clone() };
+            match self.store.append_evidence(NewEvidence { engagement: engagement.clone(), kind }).await {
+                Ok(_) => self.notes.push(format!(
+                    "Breacher recognised a CTF flag in the output and saved it to the engagement's evidence: {value}"
+                )),
+                Err(err) => self.emit(Event::Error {
+                    turn: Some(turn.clone()),
+                    message: format!("could not save a recognised flag as evidence: {err}"),
+                }),
+            }
+        }
     }
 
     /// Stores an action with its result, already scrubbed, for the replay and the audit.

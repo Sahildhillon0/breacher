@@ -306,6 +306,7 @@ dependencies = [
  "futures",
  "getrandom 0.2.17",
  "hmac",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

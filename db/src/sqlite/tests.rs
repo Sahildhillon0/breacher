@@ -541,3 +541,54 @@ async fn search_ranks_the_best_match_first_and_ignores_case() {
 fn snippets_are_one_line() {
     assert_eq!(super::one_line("a\nb\r\n\tc  \u{1b}[31md"), "a b c [31md");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn evidence_appends_and_loads_oldest_first() {
+    use breacher_contracts::{
+        Category, EngagementId, EngagementKind, EvidenceKind, NewEngagement, NewEvidence, Scope, ToolkitProfile,
+    };
+    let store = SqliteStore::in_memory().await.unwrap();
+    let engagement = store
+        .create_engagement(NewEngagement {
+            kind: EngagementKind::Ctf { category: Category::Web },
+            title: "login".into(),
+            workspace: new_session(0).workspace,
+            targets: vec![],
+            scope: Scope::empty(),
+            toolkit: ToolkitProfile::default(),
+            flag_format: None,
+            created_at: Timestamp(0),
+        })
+        .await
+        .unwrap()
+        .id;
+    assert!(store.load_evidence(&engagement).await.unwrap().is_empty(), "no evidence yet");
+    let first = store
+        .append_evidence(NewEvidence {
+            engagement: engagement.clone(),
+            kind: EvidenceKind::Flag { value: "flag{one}".into() },
+        })
+        .await
+        .unwrap();
+    assert!(!first.id.as_str().is_empty(), "the store assigns an id");
+    let second = store
+        .append_evidence(NewEvidence {
+            engagement: engagement.clone(),
+            kind: EvidenceKind::Note { text: "a note".into() },
+        })
+        .await
+        .unwrap();
+    let loaded = store.load_evidence(&engagement).await.unwrap();
+    assert_eq!(loaded, vec![first, second], "evidence loads oldest first");
+    assert!(store.load_evidence(&EngagementId::new("ghost")).await.unwrap().is_empty(), "unknown engagement is empty");
+    // An item for an unknown engagement is refused (the foreign key).
+    assert!(matches!(
+        store
+            .append_evidence(NewEvidence {
+                engagement: EngagementId::new("ghost"),
+                kind: EvidenceKind::Note { text: "x".into() },
+            })
+            .await,
+        Err(StoreError::EngagementNotFound(_))
+    ));
+}
