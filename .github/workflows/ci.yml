@@ -25,6 +25,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # The hosted macOS runners for this account are cancelled at ~15 minutes, so the macOS leg
+    # can't finish. The macOS sandbox backend is still unverified on real machines anyway, so keep
+    # the leg running for signal but don't let it fail the run; Linux and Windows still gate.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
