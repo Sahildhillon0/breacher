@@ -63,6 +63,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sh -n scripts/install.sh
       - run: bash -n packaging/toolkit/build.sh
+      - run: bash -n packaging/toolkit/setup.sh
       - run: pwsh -NoProfile -Command '$null = [scriptblock]::Create((Get-Content -Raw scripts/install.ps1))'
       - name: Render the manifests
         run: |

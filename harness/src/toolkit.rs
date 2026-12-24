@@ -117,9 +117,52 @@ pub(crate) fn configured(data: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Where `setup.sh` records the install-at-setup tools it installed (#20).
+const SETUP_MARKER: &str = "/usr/local/share/breacher/toolkit-setup.json";
+
+#[derive(serde::Deserialize)]
+struct SetupMarker {
+    tools: Vec<String>,
+}
+
+/// The install-at-setup tools (#20) `setup.sh` recorded, kept to those whose command is on PATH
+/// right now. The presence check means a stale marker, or a container image that differs from this
+/// host, doesn't make us claim a tool that isn't really there. Empty when nothing was set up.
+pub(crate) fn setup_tools() -> Vec<breacher_contracts::ToolId> {
+    let Ok(text) = std::fs::read_to_string(SETUP_MARKER) else {
+        return Vec::new();
+    };
+    let Ok(marker) = serde_json::from_str::<SetupMarker>(&text) else {
+        return Vec::new();
+    };
+    marker.tools.into_iter().filter(|id| on_path(binary_for(id))).map(breacher_contracts::ToolId::new).collect()
+}
+
+/// The command a tool id provides, when it isn't the id itself.
+fn binary_for(id: &str) -> &str {
+    match id {
+        "pwntools" => "pwn",
+        "ghidra" => "ghidraRun",
+        other => other,
+    }
+}
+
+fn on_path(binary: &str) -> bool {
+    ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        .iter()
+        .any(|base| Path::new(base).join(binary).is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_ids_map_to_their_commands() {
+        assert_eq!(binary_for("pwntools"), "pwn");
+        assert_eq!(binary_for("ghidra"), "ghidraRun");
+        assert_eq!(binary_for("nmap"), "nmap");
+    }
 
     /// A tiny bundle archive (`<name>/manifest.json` + `<name>/bin/greet`) and its sha256.
     fn make_bundle(name: &str) -> (PathBuf, PathBuf, String) {
