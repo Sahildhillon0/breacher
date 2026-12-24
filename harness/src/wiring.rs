@@ -117,6 +117,19 @@ pub(crate) fn controller(
 }
 
 /// How a session's controller is set up, from its place and services.
+/// A line for the agent's instructions naming the offensive tools in the sandbox (#20), or `None`
+/// when there are none. They are on PATH; the agent runs them directly.
+fn toolkit_note(tools: &[breacher_contracts::ToolId]) -> Option<String> {
+    if tools.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = tools.iter().map(breacher_contracts::ToolId::as_str).collect();
+    Some(format!(
+        "\n\nAn offensive toolkit is installed in the sandbox, on your PATH; run these directly: {}.",
+        names.join(", ")
+    ))
+}
+
 fn controller_config(
     account: AccountRef,
     workspace: WorkspaceInfo,
@@ -134,6 +147,10 @@ fn controller_config(
         let brief = crate::engage_view::brief(&engagement);
         config.instructions.push_str(&config.scrubber.scrub(&brief).text);
         config.engagement = Some(engagement.id);
+    }
+    // The offensive toolkit the sandbox provides (#20), named so the agent runs them directly.
+    if let Some(note) = toolkit_note(&workplace.sandbox.capabilities().toolkit) {
+        config.instructions.push_str(&note);
     }
     config.policy = workplace.policy();
     config.checks = workplace.checks();
@@ -1383,6 +1400,14 @@ pub(crate) mod tests {
     /// The controller leaves the skills listing out while the policy never sends the source
     /// (D-152). It can only do that, and put it back, when it is told whose text it is, also when
     /// the rule is there from the start.
+    #[test]
+    fn the_agent_is_told_its_toolkit_or_nothing_when_there_is_none() {
+        assert_eq!(super::toolkit_note(&[]), None);
+        let tools = [breacher_contracts::ToolId::new("ffuf"), breacher_contracts::ToolId::new("sqlmap")];
+        let note = super::toolkit_note(&tools).expect("a note");
+        assert!(note.contains("ffuf, sqlmap") && note.contains("run these directly"), "{note}");
+    }
+
     #[test]
     fn the_skills_listing_reaches_the_controller_as_its_sources() {
         let place = sandboxed();
