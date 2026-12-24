@@ -18,7 +18,7 @@ use crate::{
 const JOB_KINDS: [SandboxActionKind; 3] =
     [SandboxActionKind::JobStatus, SandboxActionKind::JobOutput, SandboxActionKind::JobStop];
 /// The SHA-256 of `hello breacher\n`, the sample file's contents.
-const HELLO_HASH: &str = "cb6112f1c4749bb872768a2125c60119597c2a657661a3618dc11c0a1f68e685";
+const HELLO_HASH: &str = "d8b15eb16ed7c715bc011523d8384d48ed05a00b0539c6969cfde93edcbbbfaa";
 /// A command that runs until it is stopped. Windows `cmd` has no `sleep`, and what stands in for it
 /// may not start in a container, so there it is a loop.
 const NEVER_ENDS: &str = if cfg!(windows) { "for /l %i in (0,0,1) do @rem" } else { "sleep 300" };

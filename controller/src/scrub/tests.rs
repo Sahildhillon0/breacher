@@ -447,7 +447,7 @@ fn what_a_coding_agent_reads_passes_untouched() {
         // Hashes under their names.
         "commit_sha: \"9fceb02d0ae598e95dc970b74767f19372d61af8\"\nsha256sum = \"5f0e2c6ed6606019b4e29e69dbaba95b\"",
         // A file hash from the patch action.
-        "--- end of file; hash: cb6112f1c4749bb872768a2125c60119597c2a657661a3618dc11c0a1f68e685 ---",
+        "--- end of file; hash: d8b15eb16ed7c715bc011523d8384d48ed05a00b0539c6969cfde93edcbbbfaa ---",
     ];
     for text in texts {
         assert!(kinds(text).is_empty(), "false positive {:?} in {text}", covered(text));

@@ -297,7 +297,7 @@ fn message_lines(
     let (label, style) = match speaker {
         Speaker::User if waiting => ("you", theme.dim()),
         Speaker::User => ("you", Style::new()),
-        Speaker::Agent => ("breacher", theme.accent()),
+        Speaker::Agent => ("agent", theme.accent()),
         Speaker::System => ("note", theme.dim()),
         Speaker::Error => ("error", theme.bad()),
     };

@@ -4179,7 +4179,7 @@ pub(crate) mod tests {
         app.apply(Event::ActionFinished { turn, observation: Observation::new(ActionId::new("a1"), outcome) });
         app.handle_key(ctrl('o'));
         let shown = screen(&mut app, 100, 24);
-        assert!(shown.contains("breacher def f():") && shown.contains("\n          return 1"), "{shown}");
+        assert!(shown.contains("agent def f():") && shown.contains("\n          return 1"), "{shown}");
         assert!(shown.contains("\n       same") && shown.contains("\n      +new"), "lined up:\n{shown}");
     }
 

@@ -715,7 +715,7 @@ mod tests {
         }
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name()).collect();
         left.sort();
-        assert_eq!(left, ["from.exe", "breacher.exe", "breacher.exe.mine.old"], "only what an update moved aside goes");
+        assert_eq!(left, ["breacher.exe", "breacher.exe.mine.old", "from.exe"], "only what an update moved aside goes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
