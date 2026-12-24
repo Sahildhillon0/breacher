@@ -16,6 +16,8 @@ pub mod container;
 mod cut;
 mod events;
 pub mod fake;
+#[cfg(all(test, unix))]
+mod fake_program;
 #[cfg(any(unix, windows))]
 mod foreground;
 mod group;

@@ -927,11 +927,9 @@ mod tests {
     /// Writes an engine's command that runs `script`.
     #[cfg(unix)]
     fn fake_engine(dir: &Path, engine: Engine, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(dir).unwrap();
         let fake = dir.join(engine.name());
-        std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fake_program::write(&fake, script);
         fake
     }
 
@@ -992,14 +990,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_stopped_engine_is_refused_with_how_to_start_it() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("breacher-stopped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         for engine in Engine::ALL {
-            let fake = dir.join(engine.name());
-            std::fs::write(&fake, "#!/bin/sh\necho 'Cannot connect to the engine: is it running?' >&2\nexit 125\n")
-                .unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            fake_engine(&dir, engine, "echo 'Cannot connect to the engine: is it running?' >&2\nexit 125");
         }
         let err = detect(HostOs::Mac, std::slice::from_ref(&dir), Vec::new(), "img", 1).unwrap_err();
         assert!(err.contains("podman doesn't answer (Cannot connect") && err.contains("podman machine start"), "{err}");
