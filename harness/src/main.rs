@@ -42,6 +42,8 @@ mod setup;
 #[cfg(test)]
 mod stress;
 mod terminal;
+#[cfg(target_os = "linux")]
+mod toolkit;
 mod tui;
 mod ui;
 mod undo;
