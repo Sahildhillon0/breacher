@@ -25,7 +25,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use crate::app::{ActivityState, App, Effect, Speaker};
 use crate::place::Place;
 use crate::ports::{ChannelSink, UiEvent, UiLink};
-use crate::serve::signals::{self, Stop, Who};
+use crate::serve::signals::{self, Asked, Stop, Who};
 use crate::settings::Settings;
 use crate::setup::Setup;
 use crate::wiring::{self, Models, Services};
@@ -1536,7 +1536,7 @@ impl Frontend {
     fn local() -> Self {
         let (tx, stop) = mpsc::unbounded_channel();
         // Before the terminal is taken, so there is no moment a signal leaves it in raw mode.
-        signals::end_engine(Who::Terminal, move |why| {
+        signals::end_engine(Who::Terminal, Asked::listen(Who::Terminal), move |why| {
             let _ = tx.send(why);
         });
         Self {
