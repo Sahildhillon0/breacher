@@ -148,6 +148,9 @@ pub struct BwrapConfig {
     /// Language servers, run inside the sandbox: the commands to use instead of the defaults
     /// and the time limits.
     pub lsp: crate::lsp::LspConfig,
+    /// A verified, extracted offensive-toolkit bundle on the host (Stage 18, #20), mounted
+    /// read-only; `None` for no toolkit. The harness verifies and extracts it; see `toolkit`.
+    pub toolkit: Option<PathBuf>,
     /// Tests only: names the network proxy resolves from this table instead of asking the
     /// system resolver. The harness leaves it empty.
     #[doc(hidden)]
@@ -177,6 +180,7 @@ impl BwrapConfig {
             jobs: JobLimits::default(),
             checkpoints: None,
             lsp: crate::lsp::LspConfig::default(),
+            toolkit: None,
             hosts: std::collections::HashMap::new(),
         }
     }
@@ -250,6 +254,8 @@ struct Inner {
     services: AtomicU64,
     /// The protected-path rules, and the paths they kept read-only when given (#5).
     protected: StdMutex<(crate::protect::Rules, Vec<(String, PathBuf)>)>,
+    /// The offensive toolkit bundle mounted read-only, when one is configured (#20).
+    toolkit: Option<crate::toolkit::Toolkit>,
 }
 
 /// What starts the daemon.
@@ -401,6 +407,7 @@ impl BwrapSandbox {
         let proxy = Proxy::new(&base, config.hosts.clone(), events.clone());
         let checkpoints =
             config.checkpoints.as_ref().map(|c| crate::checkpoint::Checkpoints::new(&workspace, c)).transpose()?;
+        let toolkit = config.toolkit.as_deref().and_then(crate::toolkit::Toolkit::load);
         Ok(Self {
             inner: Arc::new(Inner {
                 checkpoints,
@@ -420,6 +427,7 @@ impl BwrapSandbox {
                 terminals: AtomicU64::new(0),
                 services: AtomicU64::new(0),
                 protected: StdMutex::default(),
+                toolkit,
             }),
         })
     }
@@ -582,6 +590,16 @@ impl Inner {
         args.extend(["--tmpfs".into(), TERMINAL_HOME.into(), "--bind".into()]);
         args.extend([host_str(&self.workspace), "/workspace".into(), "--chdir".into(), "/workspace".into()]);
         args.extend(self.protected_mounts());
+        if let Some(toolkit) = &self.toolkit {
+            // Read-only, so nothing the agent runs can change a tool; its bin wins on PATH over the
+            // base one, and the later --setenv replaces the one set above.
+            args.extend(["--ro-bind".into(), host_str(toolkit.root()), crate::toolkit::INSIDE.into()]);
+            args.extend([
+                "--setenv".into(),
+                "PATH".into(),
+                format!("{}/bin:/usr/local/bin:/usr/bin:/bin", crate::toolkit::INSIDE),
+            ]);
+        }
         args.extend(["--ro-bind".into(), host_str(&self.daemon), DAEMON_INSIDE.into()]);
         if let Some(dir) = self.proxy.dir() {
             args.extend(["--ro-bind".into(), host_str(dir), PROXY_INSIDE.into()]);
@@ -1259,7 +1277,7 @@ impl Sandbox for BwrapSandbox {
             checkpoints: self.inner.checkpoints.is_some(),
             lsp: true,
             services: landlock || !self.inner.started.load(Ordering::Relaxed),
-            toolkit: Vec::new(),
+            toolkit: self.inner.toolkit.as_ref().map(|t| t.ids().to_vec()).unwrap_or_default(),
             actions: SandboxActionKind::ALL.to_vec(),
         }
     }
