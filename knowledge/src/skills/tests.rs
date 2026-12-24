@@ -197,3 +197,28 @@ async fn a_found_skill_conforms() {
     folder.skill("one", "---\nname: one\ndescription: The first.\n---\nDo it.");
     run(&Skills::discover(folder.user())).await;
 }
+
+#[test]
+fn the_shipped_offensive_packs_are_listed_and_trusted() {
+    let skills = Skills::discover_with_shipped(Vec::new());
+    let names: Vec<String> = skills.list().into_iter().map(|s| s.name).collect();
+    for want in [
+        "ctf-web",
+        "ctf-pwn",
+        "ctf-crypto",
+        "ctf-rev",
+        "ctf-forensics",
+        "ctf-misc",
+        "bounty-idor",
+        "bounty-ssrf",
+        "bounty-xss",
+        "bounty-auth",
+        "bounty-injection",
+    ] {
+        assert!(names.iter().any(|name| name == want), "missing shipped pack {want}: {names:?}");
+    }
+    // Shipped packs are trusted: approved without the user doing anything, and each has a description.
+    assert!(skills.list().iter().all(|skill| skill.approved && !skill.description.is_empty()));
+    // Plain discover (no shipped) leaves them out.
+    assert!(Skills::discover(Vec::new()).list().is_empty(), "plain discover must not ship packs");
+}

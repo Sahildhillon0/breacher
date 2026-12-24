@@ -75,12 +75,32 @@ impl Skills {
     /// A missing folder is nothing, not an error; no link or hidden folder is followed.
     #[must_use]
     pub fn discover(folders: Vec<(PathBuf, bool)>) -> Self {
+        Self::build(folders, false)
+    }
+
+    /// Like [`discover`](Self::discover) but also includes the offensive playbook packs shipped with
+    /// Breacher (#23): always present and trusted, added after the user's own skills so a user skill
+    /// of the same name wins.
+    #[must_use]
+    pub fn discover_with_shipped(folders: Vec<(PathBuf, bool)>) -> Self {
+        Self::build(folders, true)
+    }
+
+    fn build(folders: Vec<(PathBuf, bool)>, shipped: bool) -> Self {
         let mut found: Vec<Skill> = Vec::new();
         for (folder, trusted) in folders {
             let mut here = read_folder(&folder, !trusted);
             here.sort_by(|a, b| a.name.cmp(&b.name));
             // The user's first: a project skill never replaces one of theirs.
             for skill in here {
+                if !found.iter().any(|known| known.name == skill.name) {
+                    found.push(skill);
+                }
+            }
+        }
+        if shipped {
+            // After the user's and the project's, so either can override a shipped pack by name.
+            for skill in builtin() {
                 if !found.iter().any(|known| known.name == skill.name) {
                     found.push(skill);
                 }
@@ -275,6 +295,37 @@ fn read_folder(folder: &Path, project: bool) -> Vec<Skill> {
 fn plain_name(name: &str) -> bool {
     (1..=NAME_MAX).contains(&name.len())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The offensive playbook packs shipped with Breacher (#23), embedded at build time from
+/// `knowledge/skills/`. Each is a trusted skill the agent loads on demand; the engagement's category
+/// or class suggests which (see the harness).
+const BUILTIN: &[&str] = &[
+    include_str!("../../skills/ctf-web/SKILL.md"),
+    include_str!("../../skills/ctf-pwn/SKILL.md"),
+    include_str!("../../skills/ctf-crypto/SKILL.md"),
+    include_str!("../../skills/ctf-rev/SKILL.md"),
+    include_str!("../../skills/ctf-forensics/SKILL.md"),
+    include_str!("../../skills/ctf-misc/SKILL.md"),
+    include_str!("../../skills/bounty-idor/SKILL.md"),
+    include_str!("../../skills/bounty-ssrf/SKILL.md"),
+    include_str!("../../skills/bounty-xss/SKILL.md"),
+    include_str!("../../skills/bounty-auth/SKILL.md"),
+    include_str!("../../skills/bounty-injection/SKILL.md"),
+];
+
+/// The shipped packs as [`Skill`]s. A pack without a `name` in its frontmatter is skipped (it can't
+/// be addressed), which can't happen for the embedded files but keeps this total.
+fn builtin() -> Vec<Skill> {
+    BUILTIN
+        .iter()
+        .filter_map(|text| {
+            let (name, description) = name_and_description(text);
+            let name = name?;
+            let path = PathBuf::from(format!("<shipped>/{name}"));
+            Some(Skill { name, description, text: (*text).to_string(), path, project: false })
+        })
+        .collect()
 }
 
 /// A `SKILL.md`'s name, if its frontmatter has one, and its description: the frontmatter's, else

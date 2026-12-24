@@ -465,12 +465,46 @@ pub(crate) fn brief(engagement: &Engagement) -> String {
             );
         }
     }
+    let packs = playbooks(engagement);
+    if !packs.is_empty() {
+        text.push_str(&format!(
+            "\nPlaybooks for this engagement — load one with the skills tool for a checklist, the tools to reach for and \
+             worked patterns: {}.",
+            packs.join(", ")
+        ));
+    }
     text.push_str(
         " Breacher enforces the network scope: a connection to a host that isn't in scope is blocked, and requests to a \
          target are throttled to any rate above. Not disrupting a service or destroying or exposing other people's data \
          is still up to you; when you aren't sure something is allowed, ask the user first.",
     );
     text
+}
+
+/// The shipped playbook packs (#23) relevant to an engagement, by its CTF category or bounty
+/// classes. The agent is pointed at these in its brief and loads them on demand.
+fn playbooks(engagement: &Engagement) -> Vec<&'static str> {
+    match &engagement.kind {
+        EngagementKind::Ctf { category } => vec![match category {
+            Category::Web => "ctf-web",
+            Category::Pwn => "ctf-pwn",
+            Category::Crypto => "ctf-crypto",
+            Category::Rev => "ctf-rev",
+            Category::Forensics => "ctf-forensics",
+            Category::Misc => "ctf-misc",
+        }],
+        EngagementKind::Bounty { classes } => classes
+            .iter()
+            .filter_map(|class| match class {
+                BountyClass::Idor => Some("bounty-idor"),
+                BountyClass::Ssrf => Some("bounty-ssrf"),
+                BountyClass::Xss => Some("bounty-xss"),
+                BountyClass::Auth => Some("bounty-auth"),
+                BountyClass::Injection => Some("bounty-injection"),
+                BountyClass::Other(_) => None,
+            })
+            .collect(),
+    }
 }
 
 /// The network scope the sandbox enforces for an engagement (#21): a bounty's authored scope, or
@@ -608,6 +642,14 @@ mod tests {
         assert!(scope.in_scope.iter().any(|r| r.host == "ctf.example" && r.ports == Some(vec![1337])));
         assert!(scope.in_scope.iter().any(|r| r.host == "web.ctf" && r.ports == Some(vec![8080])));
         assert_eq!(scope.in_scope.len(), 2, "the local file target contributes no rule");
+    }
+
+    #[test]
+    fn playbooks_match_the_category_and_the_bounty_classes() {
+        let ctf = engagement(created(fill(false, &["t", "", "a.bin", r"F\{x\}"]).1));
+        assert_eq!(playbooks(&ctf), vec!["ctf-web"], "web is the default category");
+        let bounty = engagement(created(fill(true, &["t", "idor, xss", "api.acme.com", "", "", ""]).1));
+        assert_eq!(playbooks(&bounty), vec!["bounty-idor", "bounty-xss"]);
     }
 
     #[test]
