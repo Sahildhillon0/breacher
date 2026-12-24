@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::Receiver;
 
 use super::*;
-use breacher_contracts::DomainRule;
+use breacher_contracts::{DomainRule, ScopeRule};
 
 /// A documentation address: public as far as the proxy can tell, redirected to a local server.
 const PUBLIC: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10));
@@ -68,6 +68,18 @@ async fn rig(policy: NetworkPolicy) -> Rig {
 
 fn allow(rules: &[&str]) -> NetworkPolicy {
     NetworkPolicy::Allow(rules.iter().map(|rule| DomainRule::parse(rule).unwrap()).collect())
+}
+
+/// An engagement scope over whole-host rules, with an optional per-target rate limit.
+fn scope(in_scope: &[&str], out_of_scope: &[&str], rate_limit: Option<u32>) -> Scope {
+    let rule = |h: &str| ScopeRule { host: h.into(), ports: None, path_prefix: None };
+    Scope {
+        in_scope: in_scope.iter().map(|h| rule(h)).collect(),
+        out_of_scope: out_of_scope.iter().map(|h| rule(h)).collect(),
+        rate_limit,
+        forbidden: Vec::new(),
+        roe_note: None,
+    }
 }
 
 impl Rig {
@@ -349,4 +361,78 @@ async fn a_connection_whose_client_has_gone_is_closed_even_if_upstream_says_noth
     // A client that is still there may wait as long as it likes.
     let _waiting = rig.connect("j1", request).await;
     assert!(tokio::time::timeout(CLIENT_ENDED * 3, rig.events.recv()).await.is_err());
+}
+
+// --- Scope enforcement (Stage 19, #21) ---
+
+#[tokio::test]
+async fn an_in_scope_host_is_allowed_even_when_the_network_policy_would_block_it() {
+    // The policy does not list other.test; the scope does, so the scope allows it.
+    let mut rig = rig(allow(&["allowed.test"])).await;
+    rig.proxy.set_scope(Some(scope(&["other.test"], &[], None)));
+    let mut client = rig.connect("fg", "GET http://other.test/ HTTP/1.1\r\n\r\n").await;
+    assert_eq!(answer(&mut client).await, "pong");
+    assert_eq!(rig.logged().await.result, NetResult::Allowed);
+}
+
+#[tokio::test]
+async fn an_out_of_scope_host_is_denied_even_when_the_network_policy_allows_it() {
+    // The policy allows other.test, and the scope lists it in-scope by a wildcard, but an
+    // explicit out-of-scope rule wins and denies it.
+    let mut rig = rig(allow(&["other.test"])).await;
+    rig.proxy.set_scope(Some(scope(&["*.test"], &["other.test"], None)));
+    let mut client = rig.connect("fg", "GET http://other.test/ HTTP/1.1\r\n\r\n").await;
+    assert!(answer(&mut client).await.starts_with("HTTP/1.1 403"));
+    assert!(blocked(&rig.logged().await).contains("out of scope"));
+    assert!(rig.received.try_recv().is_err(), "nothing was sent upstream");
+}
+
+#[tokio::test]
+async fn an_unlisted_host_falls_back_to_the_network_policy() {
+    let mut rig = rig(allow(&["allowed.test"])).await;
+    rig.proxy.set_scope(Some(scope(&["in.example"], &[], None)));
+    // allowed.test is unlisted in the scope, but the policy allows it.
+    let mut client = rig.connect("fg", "GET http://allowed.test/ HTTP/1.1\r\n\r\n").await;
+    assert_eq!(answer(&mut client).await, "pong");
+    assert_eq!(rig.logged().await.result, NetResult::Allowed);
+    // other.test is unlisted and the policy blocks it, so it stays blocked.
+    let mut client = rig.connect("fg", "GET http://other.test/ HTTP/1.1\r\n\r\n").await;
+    assert!(answer(&mut client).await.starts_with("HTTP/1.1 403"));
+    assert!(blocked(&rig.logged().await).contains("isn't allowed"));
+}
+
+#[tokio::test]
+async fn set_scope_stores_and_takes_effect_on_the_next_connection() {
+    let mut rig = rig(allow(&["allowed.test"])).await;
+    assert!(rig.proxy.scope().is_none());
+    // No scope: other.test is blocked by the policy.
+    let mut client = rig.connect("fg", "GET http://other.test/ HTTP/1.1\r\n\r\n").await;
+    assert!(answer(&mut client).await.starts_with("HTTP/1.1 403"));
+    rig.logged().await;
+    // Setting a scope that lists it takes effect live, without a restart.
+    rig.proxy.set_scope(Some(scope(&["other.test"], &[], None)));
+    assert!(rig.proxy.scope().is_some());
+    let mut client = rig.connect("fg", "GET http://other.test/ HTTP/1.1\r\n\r\n").await;
+    assert_eq!(answer(&mut client).await, "pong");
+    assert_eq!(rig.logged().await.result, NetResult::Allowed);
+}
+
+#[test]
+fn a_token_bucket_bursts_then_spaces_requests_and_resets_when_idle() {
+    let t0 = Instant::now();
+    let mut bucket = TokenBucket::new(2, t0); // 2 requests/sec, a burst of 2
+    assert_eq!(bucket.reserve(t0), t0, "first in the burst proceeds at once");
+    assert_eq!(bucket.reserve(t0), t0, "second in the burst proceeds at once");
+    assert_eq!(bucket.reserve(t0), t0 + Duration::from_millis(500), "the third waits one interval");
+    assert_eq!(bucket.reserve(t0), t0 + Duration::from_secs(1), "the fourth waits two");
+    let later = t0 + Duration::from_secs(10);
+    assert_eq!(bucket.reserve(later), later, "after idling, a request proceeds at once again");
+}
+
+#[test]
+fn a_rate_limited_in_scope_target_is_throttled_but_never_refused() {
+    // A rate limit only spaces requests; the decision stays InScope (allowed).
+    let s = scope(&["acme.com"], &[], Some(5));
+    assert_eq!(s.decide("acme.com", 443, None), ScopeDecision::InScope);
+    assert_eq!(s.rate_limit, Some(5));
 }
