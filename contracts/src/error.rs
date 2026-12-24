@@ -1,7 +1,7 @@
 //! One error enum per contract trait. Implementations map their internal errors into these;
 //! internal error types never cross a module boundary.
 
-use crate::{AccountRef, CheckpointId, SessionId, SourceId};
+use crate::{AccountRef, CheckpointId, EngagementId, SessionId, SourceId};
 
 /// Errors from [`Brain`](crate::Brain).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -66,6 +66,9 @@ pub enum StoreError {
     /// No such session.
     #[error("session not found: {0}")]
     NotFound(SessionId),
+    /// No such engagement (Stage 18, #19).
+    #[error("engagement not found: {0}")]
+    EngagementNotFound(EngagementId),
     /// The storage backend failed.
     #[error("storage error: {0}")]
     Backend(String),

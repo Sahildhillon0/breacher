@@ -20,8 +20,8 @@ use futures::channel::oneshot;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 
 use breacher_contracts::{
-    AccountRef, AccountUsage, ActionRecord, Content, Message, NewSession, Role, SearchHit, SessionId, SessionInfo,
-    SessionRecord, Store, StoreError, Timestamp, UsageRecord, WorkspaceInfo,
+    AccountRef, AccountUsage, ActionRecord, Content, Engagement, EngagementId, Message, NewEngagement, NewSession,
+    Role, SearchHit, SessionId, SessionInfo, SessionRecord, Store, StoreError, Timestamp, UsageRecord, WorkspaceInfo,
 };
 
 /// How long a write waits for another Breacher instance holding the database.
@@ -80,6 +80,16 @@ const MIGRATIONS: &[&str] = &[
         body       TEXT NOT NULL                       -- the UsageRecord as JSON
     );
     CREATE INDEX usage_by_account ON usage (account);
+    ",
+    // 3: engagements (Stage 18, #19). The full Engagement is JSON in `body`; id and created_at are
+    //    columns so a load is a point lookup and a list is newest-first.
+    "
+    CREATE TABLE engagements (
+        id         TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,                   -- ms since the epoch
+        body       TEXT NOT NULL                       -- the Engagement as JSON
+    );
+    CREATE INDEX engagements_by_created ON engagements (created_at DESC);
     ",
 ];
 
@@ -594,6 +604,79 @@ impl Store for SqliteStore {
                 })
                 .collect();
             Ok(hits)
+        })
+        .await
+    }
+
+    async fn create_engagement(&self, new: NewEngagement) -> Result<Engagement, StoreError> {
+        self.call(move |conn| {
+            let tx = conn.transaction().map_err(backend)?;
+            // The id comes from the database, like a session's, so two users never share one.
+            let id: String = tx
+                .query_row(
+                    "INSERT INTO engagements (id, created_at, body)
+                     VALUES (lower(hex(randomblob(8))), ?1, '') RETURNING id",
+                    params![millis(new.created_at)],
+                    |row| row.get(0),
+                )
+                .map_err(backend)?;
+            let engagement = Engagement {
+                id: EngagementId::new(id.clone()),
+                kind: new.kind,
+                title: new.title,
+                workspace: new.workspace,
+                targets: new.targets,
+                scope: new.scope,
+                toolkit: new.toolkit,
+                flag_format: new.flag_format,
+                created_at: new.created_at,
+            };
+            let body = serde_json::to_string(&engagement).map_err(json_err)?;
+            tx.execute("UPDATE engagements SET body = ?1 WHERE id = ?2", params![body, id]).map_err(backend)?;
+            tx.commit().map_err(backend)?;
+            Ok(engagement)
+        })
+        .await
+    }
+
+    async fn load_engagement(&self, id: &EngagementId) -> Result<Engagement, StoreError> {
+        let id = id.clone();
+        self.call(move |conn| {
+            let body: Option<String> = conn
+                .query_row("SELECT body FROM engagements WHERE id = ?1", params![id.as_str()], |row| row.get(0))
+                .optional()
+                .map_err(backend)?;
+            match body {
+                Some(body) => serde_json::from_str(&body).map_err(json_err),
+                None => Err(StoreError::EngagementNotFound(id)),
+            }
+        })
+        .await
+    }
+
+    async fn list_engagements(&self) -> Result<Vec<Engagement>, StoreError> {
+        self.call(move |conn| {
+            let mut query = conn.prepare("SELECT body FROM engagements ORDER BY created_at DESC").map_err(backend)?;
+            let mut out = Vec::new();
+            for body in query.query_map([], |row| row.get::<_, String>(0)).map_err(backend)? {
+                out.push(serde_json::from_str(&body.map_err(backend)?).map_err(json_err)?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
+        let body = serde_json::to_string(engagement).map_err(json_err)?;
+        let id = engagement.id.clone();
+        self.call(move |conn| {
+            let changed = conn
+                .execute("UPDATE engagements SET body = ?1 WHERE id = ?2", params![body, id.as_str()])
+                .map_err(backend)?;
+            if changed == 0 {
+                return Err(StoreError::EngagementNotFound(id));
+            }
+            Ok(())
         })
         .await
     }

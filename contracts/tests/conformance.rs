@@ -21,6 +21,7 @@ struct MemStore {
     no_first_message: bool, // bug switch: never fills `first_message`
     usage: Mutex<Vec<(SessionId, UsageRecord)>>,
     unknown_cost_is_zero: bool, // bug switch: counts a step with no price as costing nothing
+    engagements: Mutex<Vec<Engagement>>,
 }
 
 impl MemStore {
@@ -123,6 +124,50 @@ impl Store for MemStore {
         Ok(breacher_contracts::AccountUsage::per_account(
             usage.iter().filter(|(session, _)| session == id).map(|(_, record)| record),
         ))
+    }
+
+    async fn create_engagement(&self, new: NewEngagement) -> Result<Engagement, StoreError> {
+        let mut all = self.engagements.lock().unwrap();
+        let engagement = Engagement {
+            id: EngagementId::new(format!("e{}", all.len() + 1)),
+            kind: new.kind,
+            title: new.title,
+            workspace: new.workspace,
+            targets: new.targets,
+            scope: new.scope,
+            toolkit: new.toolkit,
+            flag_format: new.flag_format,
+            created_at: new.created_at,
+        };
+        all.push(engagement.clone());
+        Ok(engagement)
+    }
+
+    async fn load_engagement(&self, id: &EngagementId) -> Result<Engagement, StoreError> {
+        self.engagements
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| &e.id == id)
+            .cloned()
+            .ok_or_else(|| StoreError::EngagementNotFound(id.clone()))
+    }
+
+    async fn list_engagements(&self) -> Result<Vec<Engagement>, StoreError> {
+        let mut list = self.engagements.lock().unwrap().clone();
+        list.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+        Ok(list)
+    }
+
+    async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
+        let mut all = self.engagements.lock().unwrap();
+        match all.iter_mut().find(|e| e.id == engagement.id) {
+            Some(slot) => {
+                *slot = engagement.clone();
+                Ok(())
+            }
+            None => Err(StoreError::EngagementNotFound(engagement.id.clone())),
+        }
     }
 }
 
