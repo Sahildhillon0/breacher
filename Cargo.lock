@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-accounts"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-brain"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-contracts"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-controller"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "breacher-contracts",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-db"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "breacher-contracts",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-harness"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "breacher-accounts",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-knowledge"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "breacher-contracts",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "breacher-sandbox"
-version = "0.2.3"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "breacher-contracts",
