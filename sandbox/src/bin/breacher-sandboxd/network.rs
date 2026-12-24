@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::net::{TcpSocket, TcpStream, UnixStream};
 use tokio::sync::Semaphore;
 
 use crate::jobs::Supervisors;
@@ -26,6 +26,9 @@ const SOCKET: &str = "/run/breacher/proxy.sock";
 /// The most connections forwarded at once, as many as the host proxy serves. Each holds two of
 /// the daemon's descriptors; the next ones wait to be accepted.
 const MAX_FORWARDS: usize = 256;
+/// How many connections may wait to be accepted. The default (128) is less than one command can
+/// open, and a connection that finds the queue full hangs in `connect` instead of waiting in it.
+const BACKLOG: u32 = 1024;
 /// How long to wait after a failed accept (out of descriptors), instead of trying on at full speed.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 /// How long a client may keep its side open once the host proxy has closed the connection, as on
@@ -57,7 +60,10 @@ pub(crate) struct Forwarder {
 impl Forwarder {
     /// Binds the port now (off until [`Forwarder::set`]).
     pub(crate) async fn start(supervisors: Supervisors, on: bool) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(PROXY).await?;
+        let socket = TcpSocket::new_v4()?;
+        socket.set_reuseaddr(true)?;
+        socket.bind(PROXY.parse().map_err(std::io::Error::other)?)?;
+        let listener = socket.listen(BACKLOG)?;
         let on = Arc::new(AtomicBool::new(on));
         let accepting = Arc::clone(&on);
         let places = Arc::new(Semaphore::new(MAX_FORWARDS));

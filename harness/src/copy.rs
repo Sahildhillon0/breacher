@@ -54,6 +54,10 @@ impl Drop for Held {
         // What stays is kept from now on, not from when the directory was last changed.
         if let Some(file) = self.file.take() {
             let _ = file.set_modified(SystemTime::now());
+            // Closing the file isn't enough: a process being spawned right now has a copy of it until
+            // it execs, and the lock lasts as long as any copy does.
+            #[cfg(unix)]
+            let _ = rustix::fs::flock(&file, rustix::fs::FlockOperation::Unlock);
         }
         if !self.dir.exists() {
             let _ = fs::remove_file(lock_of(&self.dir));
@@ -258,6 +262,19 @@ mod tests {
         assert!(a.is_dir() && b.is_dir(), "fresh directories stay");
         remove_old(&s.0, Duration::ZERO);
         assert!(!a.exists() && !b.exists(), "old directories go");
+    }
+
+    /// Another thread spawning a process copies every open file into it until it execs.
+    #[cfg(unix)]
+    #[test]
+    fn letting_go_frees_the_lock_while_a_copy_of_its_file_is_still_open() {
+        let s = scratch("copied");
+        let dir = new_dir(&s.0, "copy").unwrap();
+        let held = Held::new(&dir).expect("held");
+        let copy = held.file.as_ref().unwrap().try_clone().unwrap();
+        drop(held);
+        assert!(lock_file(&lock_of(&dir), false).unwrap().is_some(), "still locked");
+        drop(copy);
     }
 
     #[test]
