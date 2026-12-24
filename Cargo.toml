@@ -16,7 +16,7 @@ exclude = ["vendor/vt100"]
 version = "0.2.3"
 edition = "2024"
 rust-version = "1.85"
-repository = "https://github.com/your-org/breacher"
+repository = "https://github.com/Sahildhillon0/breacher"
 license = "MIT"
 publish = false
 
