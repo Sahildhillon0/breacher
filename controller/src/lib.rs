@@ -2267,7 +2267,9 @@ impl Controller {
                         return (index, None);
                     }
                     progress.started.store(true, Ordering::Relaxed);
-                    (index, Some(tools.run(request, agreed, &progress).await))
+                    // `Box::pin` breaks the run_turn -> tools.run -> run_turn async recursion
+                    // so the future is not infinitely sized (E0733 on the MSRV, Rust 1.85).
+                    (index, Some(Box::pin(tools.run(request, agreed, &progress)).await))
                 }
             })
             .collect();

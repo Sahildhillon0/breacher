@@ -154,8 +154,10 @@ async fn a_layer_that_cant_be_read_leaves_the_other_ones_notes() {
         return;
     }
     let sections = primer.unwrap().sections;
-    assert!(sections[0].body.contains("Use tabs."), "{sections:?}");
-    assert_eq!(sections[1].title, "Not loaded: project-memory");
+    let user_section = sections.iter().find(|s| s.source == user()).expect("the user section");
+    assert!(user_section.body.contains("Use tabs."), "{sections:?}");
+    let project_section = sections.iter().find(|s| s.source == project()).expect("the project section");
+    assert_eq!(project_section.title, "Not loaded: project-memory");
 }
 
 #[tokio::test]

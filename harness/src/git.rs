@@ -24,9 +24,17 @@ use crate::worktree::real;
 
 /// Set on every run: these win over the repository's configuration, so nothing by these names
 /// runs a program or starts something on its own.
+/// Point hooks at the OS null device so none run — and so nothing (e.g. `git lfs`) can write a
+/// hook into the work tree. On Windows `/dev/null` is a *relative* path, which git-lfs would
+/// materialise as a literal `dev/null/` directory of hook files; `NUL` is the real null device.
+#[cfg(not(windows))]
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+#[cfg(windows)]
+const NO_HOOKS: &str = "core.hooksPath=NUL";
+
 const PINNED: [&str; 9] = [
     "core.fsmonitor=false",
-    "core.hooksPath=/dev/null",
+    NO_HOOKS,
     // Hooks in the configuration (git 2.54): every event a command on the repository itself has.
     "hook.reference-transaction.enabled=false",
     "hook.post-checkout.enabled=false",
