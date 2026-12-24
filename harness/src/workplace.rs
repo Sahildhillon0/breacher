@@ -508,6 +508,14 @@ fn bwrap(dir: &Path, backend: &Backend, checkpoints: Option<CheckpointConfig>) -
     };
     let mut config = BwrapConfig::new(dir, daemon);
     config.checkpoints = checkpoints;
+    // The offensive toolkit (#20) is mounted only under bubblewrap for now; the container backend
+    // would need it inside the image. A command still never reaches outside the sandbox.
+    #[cfg(target_os = "linux")]
+    if matches!(backend, Backend::Bwrap(_)) {
+        if let Some(data) = data_root() {
+            config.toolkit = crate::toolkit::configured(&data);
+        }
+    }
     if let Some(path) = std::env::var_os("PATH") {
         config.search_path = std::env::split_paths(&path).collect();
     }
@@ -546,7 +554,12 @@ fn app_container_note(why: &str) -> String {
 
 /// `<data dir>/breacher/scratch`, where the sandbox's scratch folders live.
 fn scratch_root() -> Option<PathBuf> {
-    paths::data_dir(Platform::current(), &|name| std::env::var_os(name)).map(|dir| dir.join("breacher").join("scratch"))
+    data_root().map(|dir| dir.join("scratch"))
+}
+
+/// `<data>/breacher`, where the sandbox's scratch folders and the toolkit bundle live.
+fn data_root() -> Option<PathBuf> {
+    paths::data_dir(Platform::current(), &|name| std::env::var_os(name)).map(|dir| dir.join("breacher"))
 }
 
 /// Removes scratch folders left by earlier runs (older than a few days).
