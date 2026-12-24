@@ -1259,6 +1259,7 @@ impl Sandbox for BwrapSandbox {
             checkpoints: self.inner.checkpoints.is_some(),
             lsp: true,
             services: landlock || !self.inner.started.load(Ordering::Relaxed),
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL.to_vec(),
         }
     }
@@ -1467,8 +1468,6 @@ mod tests {
     /// Sandboxes with a `bwrap` and a `systemd-run` that are shell scripts.
     #[cfg(unix)]
     mod fake {
-        use std::os::unix::fs::PermissionsExt;
-
         use super::*;
 
         struct Bin(PathBuf);
@@ -1481,9 +1480,7 @@ mod tests {
             }
 
             fn program(&self, name: &str, script: &str) {
-                let path = self.0.join(name);
-                std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                crate::fake_program::write(&self.0.join(name), script);
             }
 
             fn sandbox(&self) -> Result<BwrapSandbox, SandboxError> {
@@ -1509,7 +1506,7 @@ mod tests {
             assert!(why.contains("is installed, but") && !why.contains("not installed"), "{why}");
             // Put right, it works without a restart.
             bin.program("bwrap", "exit 0");
-            assert!(BwrapSandbox::check(Path::new("bwrap"), std::slice::from_ref(&bin.0)).is_ok());
+            assert_eq!(BwrapSandbox::check(Path::new("bwrap"), std::slice::from_ref(&bin.0)), Ok(()));
         }
 
         #[test]

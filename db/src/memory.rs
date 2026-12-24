@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use breacher_contracts::{
-    AccountUsage, Message, NewSession, SearchHit, SessionInfo, SessionRecord, Store, StoreError, UsageRecord,
+    AccountUsage, Engagement, EngagementId, Message, NewEngagement, NewSession, SearchHit, SessionInfo, SessionRecord,
+    Store, StoreError, UsageRecord,
 };
 
 /// An in-memory [`Store`] fake.
@@ -13,6 +14,7 @@ use breacher_contracts::{
 pub struct MemoryStore {
     sessions: Mutex<Vec<SessionRecord>>,
     usage: Mutex<Vec<(breacher_contracts::SessionId, UsageRecord)>>,
+    engagements: Mutex<Vec<Engagement>>,
 }
 
 /// A random 8-byte id as 16 hex characters, like the SQLite store's `randomblob(8)`: two Breacher
@@ -26,6 +28,9 @@ fn random_id() -> Result<String, StoreError> {
 #[async_trait]
 impl Store for MemoryStore {
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError> {
+        if let Some(id) = &new.engagement {
+            self.load_engagement(id).await?;
+        }
         let mut all = self.sessions.lock().unwrap();
         let info = SessionInfo {
             id: breacher_contracts::SessionId::new(random_id()?),
@@ -33,6 +38,7 @@ impl Store for MemoryStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         all.push(SessionRecord { info: info.clone(), messages: vec![], actions: vec![] });
         Ok(info)
@@ -120,6 +126,49 @@ impl Store for MemoryStore {
             usage.iter().filter(|(session, _)| session == id).map(|(_, record)| record),
         ))
     }
+
+    async fn create_engagement(&self, new: NewEngagement) -> Result<Engagement, StoreError> {
+        let engagement = Engagement {
+            id: EngagementId::new(random_id()?),
+            kind: new.kind,
+            title: new.title,
+            workspace: new.workspace,
+            targets: new.targets,
+            scope: new.scope,
+            toolkit: new.toolkit,
+            flag_format: new.flag_format,
+            created_at: new.created_at,
+        };
+        self.engagements.lock().unwrap().push(engagement.clone());
+        Ok(engagement)
+    }
+
+    async fn load_engagement(&self, id: &EngagementId) -> Result<Engagement, StoreError> {
+        self.engagements
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| &e.id == id)
+            .cloned()
+            .ok_or_else(|| StoreError::EngagementNotFound(id.clone()))
+    }
+
+    async fn list_engagements(&self) -> Result<Vec<Engagement>, StoreError> {
+        let mut list = self.engagements.lock().unwrap().clone();
+        list.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+        Ok(list)
+    }
+
+    async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
+        let mut all = self.engagements.lock().unwrap();
+        match all.iter_mut().find(|e| e.id == engagement.id) {
+            Some(slot) => {
+                *slot = engagement.clone();
+                Ok(())
+            }
+            None => Err(StoreError::EngagementNotFound(engagement.id.clone())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +192,7 @@ mod tests {
             workspace: breacher_contracts::WorkspaceInfo { name: "w".into(), root: std::path::PathBuf::from("/w") },
             account: breacher_contracts::AccountRef::new("local", "default"),
             started_at: Timestamp(0),
+            engagement: None,
         };
         let first = store.create_session(new()).await.unwrap().id;
         let second = store.create_session(new()).await.unwrap().id;

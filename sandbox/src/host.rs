@@ -601,6 +601,7 @@ impl Sandbox for HostSandbox {
             checkpoints: self.checkpoints.is_some(),
             lsp: true,
             services: true,
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL.to_vec(),
         }
     }

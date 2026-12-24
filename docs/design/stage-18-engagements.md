@@ -208,15 +208,12 @@ pub toolkit: Vec<ToolId>,
 The controller only ever sees "tool X is present"; it never learns how the sandbox got it. The
 harness shows the available toolkit in the session panel.
 
-**Provisioning (Linux/bubblewrap first).** Two candidate mechanisms — this is the main open
-question for PR B (§8):
+**Provisioning (Linux/bubblewrap first).** Decided: a **prebuilt toolkit bundle**, mounted read-only
+into the sandbox. It works offline and is the same on every run; the cost is a large download.
+Installing on demand (apt/pip/cargo through the network allowlist) was the alternative: smaller, but
+it needs the network at setup and tool versions drift between runs.
 
-- **(a) A prebuilt toolkit layer/image** mounted read-only into the sandbox. Deterministic,
-  offline, reproducible; larger to ship.
-- **(b) On-demand allowlisted install** (apt/pip/cargo for the chosen profile) through the existing
-  network allowlist. Smaller to ship; needs network at setup and is less reproducible.
-
-Either way the `ToolkitProfile` selects the subset actually exposed, and the tools run under the
+The `ToolkitProfile` selects the subset actually exposed, and the tools run under the
 **same** bubblewrap + Landlock + seccomp confinement as everything else — no extra reach. GPU
 access for `hashcat`, if ever allowed, is an explicit per-engagement grant, not a default.
 
@@ -245,9 +242,9 @@ macOS/Windows toolkit parity follows the existing sandbox-backend order (Linux i
 
 ## 7. Open questions
 
-1. **Toolkit provisioning mechanism** (§5): prebuilt layer vs. on-demand install. Affects offline
-   use, image size and reproducibility — needs a decision before PR B. Leaning prebuilt layer for
-   determinism, with on-demand as a fallback for tools not in the layer.
+1. ~~Toolkit provisioning mechanism: prebuilt or on demand?~~ Resolved: a prebuilt bundle (§5). Still
+   open for PR B: how it is built, versioned and checked, where it is downloaded from, and whether
+   the largest tools (Ghidra) are a separate part.
 2. **Engagement data on disk.** Where do downloaded challenge files and captured artifacts live
    under the data dir, and how does that relate to the session store? (Ties into #25's evidence set
    in Stage 21.)

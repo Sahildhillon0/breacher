@@ -907,6 +907,7 @@ mod tests {
                 account: AccountRef::new("anthropic", "default"),
                 started_at: Timestamp(1),
                 first_message: Some("hello".into()),
+                engagement: None,
             },
             messages: vec![
                 Message::text(Role::User, "hello ‹secret:aws-access-key#abcd›", Timestamp(2)),
@@ -1104,6 +1105,7 @@ mod tests {
                 workspace: fixture.info.workspace.clone(),
                 account: fixture.info.account.clone(),
                 started_at: fixture.info.started_at,
+                engagement: None,
             })
             .await
             .expect("session");

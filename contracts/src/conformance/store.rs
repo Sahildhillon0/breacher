@@ -2,12 +2,14 @@
 
 use super::{T0, account, id, workspace};
 use crate::{
-    AccountRef, AccountUsage, Action, ActionRecord, ActionRequest, ApprovedBy, Content, Message, NewSession,
-    Observation, Outcome, Role, SandboxAction, SessionId, Store, StoreError, Timestamp, Usage, UsageRecord, Verdict,
+    AccountRef, AccountUsage, Action, ActionRecord, ActionRequest, ApprovedBy, Category, Content, EngagementId,
+    EngagementKind, FlagFormat, Message, NewEngagement, NewSession, Observation, Outcome, Role, SandboxAction, Scope,
+    SessionId, Store, StoreError, Target, TargetKind, Timestamp, ToolkitPreset, ToolkitProfile, Usage, UsageRecord,
+    Verdict,
 };
 
 fn new_session(at: Timestamp) -> NewSession {
-    NewSession { workspace: workspace(), account: account(), started_at: at }
+    NewSession { workspace: workspace(), account: account(), started_at: at, engagement: None }
 }
 
 /// Runs every scenario, each on a fresh store from `fresh`.
@@ -20,6 +22,105 @@ pub async fn run<S: Store, F: Fn() -> S>(fresh: F) {
     summaries_keep_their_marker(&fresh()).await;
     first_message_is_the_first_user_text(&fresh()).await;
     usage_adds_up_per_account_and_unknown_is_never_zero(&fresh()).await;
+    engagements_round_trip(&fresh()).await;
+    a_session_keeps_its_engagement(&fresh()).await;
+}
+
+async fn a_session_keeps_its_engagement(store: &dyn Store) {
+    let engagement = store
+        .create_engagement(NewEngagement {
+            kind: EngagementKind::Ctf { category: Category::Web },
+            title: "login".into(),
+            workspace: workspace(),
+            targets: vec![],
+            scope: Scope::empty(),
+            toolkit: ToolkitProfile::default(),
+            flag_format: None,
+            created_at: T0,
+        })
+        .await
+        .unwrap()
+        .id;
+    let linked = NewSession { engagement: Some(engagement.clone()), ..new_session(T0) };
+    // One engagement, several sessions.
+    for _ in 0..2 {
+        let info = store.create_session(linked.clone()).await.expect("a session of an engagement");
+        assert_eq!(info.engagement.as_ref(), Some(&engagement), "create_session returns the engagement");
+        assert_eq!(store.load_session(&info.id).await.unwrap().info, info, "load_session keeps the engagement");
+        assert!(store.list_sessions().await.unwrap().contains(&info), "list_sessions keeps the engagement");
+    }
+    let plain = store.create_session(new_session(T0)).await.unwrap();
+    assert_eq!(store.load_session(&plain.id).await.unwrap().info.engagement, None, "an ordinary session has none");
+
+    let before = store.list_sessions().await.unwrap().len();
+    let ghost = NewSession { engagement: Some(EngagementId::new("ghost")), ..new_session(T0) };
+    assert!(
+        matches!(store.create_session(ghost).await, Err(StoreError::EngagementNotFound(_))),
+        "a session for an unknown engagement must be refused"
+    );
+    assert_eq!(store.list_sessions().await.unwrap().len(), before, "a refused session isn't stored");
+}
+
+async fn engagements_round_trip(store: &dyn Store) {
+    let ghost = EngagementId::new("ghost");
+    assert!(
+        matches!(store.load_engagement(&ghost).await, Err(StoreError::EngagementNotFound(_))),
+        "an unknown engagement is not found"
+    );
+    assert!(store.list_engagements().await.unwrap().is_empty(), "nothing created yet");
+
+    let new = NewEngagement {
+        kind: EngagementKind::Ctf { category: Category::Pwn },
+        title: "baby-rev".into(),
+        workspace: workspace(),
+        targets: vec![Target {
+            kind: TargetKind::Remote { host: "ctf.example".into(), port: 1337, tls: false },
+            label: "service".into(),
+        }],
+        scope: Scope::empty(),
+        toolkit: ToolkitProfile::preset(ToolkitPreset::Pwn),
+        flag_format: Some(FlagFormat { pattern: r"flag\{.*\}".into() }),
+        created_at: T0,
+    };
+    let created = store.create_engagement(new).await.expect("create_engagement");
+    assert_eq!(created.title, "baby-rev");
+    assert!(!created.id.as_str().is_empty(), "the store assigns an id");
+    assert_eq!(
+        store.load_engagement(&created.id).await.expect("load_engagement"),
+        created,
+        "an engagement round-trips"
+    );
+
+    // A later engagement lists first (newest first).
+    let mut later = NewEngagement {
+        kind: EngagementKind::Bounty { classes: vec![] },
+        title: "acme bounty".into(),
+        workspace: workspace(),
+        targets: vec![],
+        scope: Scope::empty(),
+        toolkit: ToolkitProfile::default(),
+        flag_format: None,
+        created_at: Timestamp(T0.0 + 1000),
+    };
+    later.scope.in_scope.push(crate::ScopeRule { host: "acme.com".into(), ports: None, path_prefix: None });
+    let newer = store.create_engagement(later).await.unwrap();
+    let listed = store.list_engagements().await.unwrap();
+    assert_eq!(listed.len(), 2, "both engagements listed");
+    assert_eq!(listed[0].id, newer.id, "list_engagements is newest first");
+
+    // Update persists a grown engagement.
+    let mut changed = created.clone();
+    changed.targets.push(Target { kind: TargetKind::File { path: "chall.bin".into() }, label: "binary".into() });
+    store.update_engagement(&changed).await.expect("update_engagement");
+    assert_eq!(store.load_engagement(&created.id).await.unwrap(), changed, "the update persists");
+
+    // Updating an unknown engagement is not found.
+    let mut orphan = changed;
+    orphan.id = EngagementId::new("orphan-does-not-exist");
+    assert!(
+        matches!(store.update_engagement(&orphan).await, Err(StoreError::EngagementNotFound(_))),
+        "updating an unknown engagement is not found"
+    );
 }
 
 async fn create_then_load(store: &dyn Store) {

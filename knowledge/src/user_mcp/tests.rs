@@ -275,6 +275,7 @@ impl Sandbox for StubSandbox {
             checkpoints: false,
             lsp: false,
             services: true,
+            toolkit: Vec::new(),
             actions: vec![],
         }
     }

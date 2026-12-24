@@ -123,6 +123,7 @@ impl Sandbox for PlantedSandbox {
             checkpoints: false,
             lsp: false,
             services: false,
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL
                 .into_iter()
                 .filter(|kind| !kind.is_lsp() && *kind != SandboxActionKind::RepoMap)
@@ -229,6 +230,7 @@ impl Store for MemoryStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         sessions.push(SessionRecord { info: info.clone(), messages: Vec::new(), actions: Vec::new() });
         Ok(info)
@@ -674,6 +676,7 @@ async fn a_resumed_session_from_before_scrubbing() {
             workspace: WorkspaceInfo { name: "demo".into(), root: std::env::temp_dir() },
             account: AccountRef::new("recording", "default"),
             started_at: Timestamp(0),
+            engagement: None,
         })
         .await
         .unwrap();

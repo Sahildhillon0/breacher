@@ -21,6 +21,8 @@ struct MemStore {
     no_first_message: bool, // bug switch: never fills `first_message`
     usage: Mutex<Vec<(SessionId, UsageRecord)>>,
     unknown_cost_is_zero: bool, // bug switch: counts a step with no price as costing nothing
+    engagements: Mutex<Vec<Engagement>>,
+    any_engagement: bool, // bug switch: takes a session for an engagement it doesn't have
 }
 
 impl MemStore {
@@ -34,6 +36,9 @@ impl MemStore {
 #[async_trait]
 impl Store for MemStore {
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError> {
+        if let Some(id) = new.engagement.as_ref().filter(|_| !self.any_engagement) {
+            self.load_engagement(id).await?;
+        }
         let mut all = self.sessions.lock().unwrap();
         let info = SessionInfo {
             id: SessionId::new(format!("s{}", all.len() + 1)),
@@ -41,6 +46,7 @@ impl Store for MemStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         all.push(SessionRecord { info: info.clone(), messages: vec![], actions: vec![] });
         Ok(info)
@@ -124,6 +130,56 @@ impl Store for MemStore {
             usage.iter().filter(|(session, _)| session == id).map(|(_, record)| record),
         ))
     }
+
+    async fn create_engagement(&self, new: NewEngagement) -> Result<Engagement, StoreError> {
+        let mut all = self.engagements.lock().unwrap();
+        let engagement = Engagement {
+            id: EngagementId::new(format!("e{}", all.len() + 1)),
+            kind: new.kind,
+            title: new.title,
+            workspace: new.workspace,
+            targets: new.targets,
+            scope: new.scope,
+            toolkit: new.toolkit,
+            flag_format: new.flag_format,
+            created_at: new.created_at,
+        };
+        all.push(engagement.clone());
+        Ok(engagement)
+    }
+
+    async fn load_engagement(&self, id: &EngagementId) -> Result<Engagement, StoreError> {
+        self.engagements
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| &e.id == id)
+            .cloned()
+            .ok_or_else(|| StoreError::EngagementNotFound(id.clone()))
+    }
+
+    async fn list_engagements(&self) -> Result<Vec<Engagement>, StoreError> {
+        let mut list = self.engagements.lock().unwrap().clone();
+        list.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+        Ok(list)
+    }
+
+    async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
+        let mut all = self.engagements.lock().unwrap();
+        match all.iter_mut().find(|e| e.id == engagement.id) {
+            Some(slot) => {
+                *slot = engagement.clone();
+                Ok(())
+            }
+            None => Err(StoreError::EngagementNotFound(engagement.id.clone())),
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "a session for an unknown engagement must be refused")]
+fn store_suite_catches_a_session_of_an_unknown_engagement() {
+    block_on(conformance::store::run(|| MemStore { any_engagement: true, ..Default::default() }));
 }
 
 #[test]
@@ -609,6 +665,7 @@ impl Sandbox for MemSandbox {
             checkpoints: self.checkpoints,
             lsp: self.lsp,
             services: false,
+            toolkit: Vec::new(),
             actions,
         }
     }

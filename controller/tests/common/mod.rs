@@ -287,6 +287,7 @@ impl Sandbox for FakeSandbox {
             checkpoints: true,
             lsp: self.lsp,
             services: false,
+            toolkit: Vec::new(),
             actions: SandboxActionKind::ALL
                 .into_iter()
                 .filter(|kind| {
@@ -465,6 +466,7 @@ impl Store for MemoryStore {
             account: new.account,
             started_at: new.started_at,
             first_message: None,
+            engagement: new.engagement,
         };
         sessions.push(SessionRecord { info: info.clone(), messages: Vec::new(), actions: Vec::new() });
         Ok(info)

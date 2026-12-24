@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AccountRef, ActionRequest, CheckpointId, Message, Observation, SessionId, StoreError, Timestamp, Usage, Verdict,
-    WorkspaceInfo,
+    AccountRef, ActionRequest, CheckpointId, Engagement, EngagementId, EngagementKind, FlagFormat, Message,
+    Observation, Scope, SessionId, StoreError, Target, Timestamp, ToolkitProfile, Usage, Verdict, WorkspaceInfo,
 };
 
 /// Input for [`Store::create_session`].
@@ -17,6 +17,10 @@ pub struct NewSession {
     pub account: AccountRef,
     /// Start time.
     pub started_at: Timestamp,
+    /// The engagement the session works on (Stage 18, #19); `None` for an ordinary session. It
+    /// must be one the store has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<EngagementId>,
 }
 
 /// Summary of a stored session.
@@ -33,6 +37,33 @@ pub struct SessionInfo {
     /// The text of the session's first [`Role::User`](crate::Role::User) text message, for
     /// session lists. `None` until one is appended; later messages never change it.
     pub first_message: Option<String>,
+    /// The engagement the session was created with, for its whole life; `None` for an ordinary
+    /// session and for every one stored before Stage 18.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<EngagementId>,
+}
+
+/// Input for [`Store::create_engagement`] (Stage 18, #19). Everything an [`Engagement`] holds
+/// except the id, which the store assigns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewEngagement {
+    /// CTF or bounty, with the kind-specific framing.
+    pub kind: EngagementKind,
+    /// A short human title.
+    pub title: String,
+    /// Where the engagement's files live.
+    pub workspace: WorkspaceInfo,
+    /// What the agent works against.
+    pub targets: Vec<Target>,
+    /// In/out-of-scope rules and rules of engagement.
+    pub scope: Scope,
+    /// Which tools to provision (#20).
+    pub toolkit: ToolkitProfile,
+    /// How a flag looks, for the verifier; `None` for a bounty engagement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_format: Option<FlagFormat>,
+    /// Creation time.
+    pub created_at: Timestamp,
 }
 
 /// Who or what let an allowed action run (Stage 14): the audit says who approved each action.
@@ -141,7 +172,8 @@ pub struct SearchHit {
 /// * [`Store::usage_of_account`] is that account's row, or one with nothing used.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Creates a session and assigns its id.
+    /// Creates a session and assigns its id. One for an engagement the store doesn't have is
+    /// refused with [`StoreError::EngagementNotFound`], and nothing is stored.
     async fn create_session(&self, new: NewSession) -> Result<SessionInfo, StoreError>;
 
     /// Loads a full session.
@@ -176,6 +208,33 @@ pub trait Store: Send + Sync {
     /// What each account used in one session (Stage 14: a resumed session's budgets count what
     /// it had already spent). An unknown session has used nothing.
     async fn usage_of_session(&self, id: &SessionId) -> Result<Vec<AccountUsage>, StoreError>;
+
+    // --- Engagements (Stage 18, #19) ---
+    //
+    // The default implementations let a store that keeps no engagements (test fakes) compile
+    // unchanged; the production stores override all four. `list_engagements` is newest first.
+
+    /// Creates an engagement and assigns its id.
+    async fn create_engagement(&self, new: NewEngagement) -> Result<Engagement, StoreError> {
+        let _ = new;
+        Err(StoreError::Backend("this store does not keep engagements".into()))
+    }
+
+    /// Loads an engagement, or [`StoreError::EngagementNotFound`].
+    async fn load_engagement(&self, id: &EngagementId) -> Result<Engagement, StoreError> {
+        Err(StoreError::EngagementNotFound(id.clone()))
+    }
+
+    /// Lists engagements, newest first.
+    async fn list_engagements(&self) -> Result<Vec<Engagement>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Replaces a stored engagement (its targets, scope or toolkit may have grown). The id must
+    /// already exist, else [`StoreError::EngagementNotFound`].
+    async fn update_engagement(&self, engagement: &Engagement) -> Result<(), StoreError> {
+        Err(StoreError::EngagementNotFound(engagement.id.clone()))
+    }
 }
 
 impl AccountUsage {

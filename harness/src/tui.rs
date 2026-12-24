@@ -3374,7 +3374,12 @@ mod tests {
         use breacher_contracts::{Message, NewSession, Role, Timestamp};
         let store = empty_store();
         let (launch, config) = (workspace(), crate::config::Config::default());
-        let new = NewSession { workspace: launch.clone(), account: wiring::scripted().1, started_at: Timestamp(1) };
+        let new = NewSession {
+            workspace: launch.clone(),
+            account: wiring::scripted().1,
+            started_at: Timestamp(1),
+            engagement: None,
+        };
         let latest = store.create_session(new).await.unwrap().id;
         store.append_message(&latest, Message::text(Role::User, "fix the build", Timestamp(2))).await.unwrap();
         for open in [Vec::new(), vec![latest.clone()]] {

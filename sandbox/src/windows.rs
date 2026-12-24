@@ -281,6 +281,7 @@ impl Sandbox for WindowsSandbox {
             checkpoints: files.checkpoints,
             lsp: false,
             services: false,
+            toolkit: Vec::new(),
             actions: ACTIONS.to_vec(),
         }
     }
