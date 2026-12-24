@@ -146,6 +146,30 @@ impl Scope {
     pub fn empty() -> Self {
         Self { in_scope: Vec::new(), out_of_scope: Vec::new(), rate_limit: None, forbidden: Vec::new(), roe_note: None }
     }
+
+    /// How a connection to `host`:`port` (with an optional URL `path`) checks against the scope
+    /// (#21). An `out_of_scope` rule wins over `in_scope`; a target matching neither is `Unlisted`,
+    /// which the sandbox refuses unless the user overrides it for that one action.
+    pub fn decide(&self, host: &str, port: u16, path: Option<&str>) -> ScopeDecision {
+        if self.out_of_scope.iter().any(|rule| rule.matches(host, port, path)) {
+            ScopeDecision::OutOfScope
+        } else if self.in_scope.iter().any(|rule| rule.matches(host, port, path)) {
+            ScopeDecision::InScope
+        } else {
+            ScopeDecision::Unlisted
+        }
+    }
+}
+
+/// How a target checks against a [`Scope`] (#21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeDecision {
+    /// Matches an in-scope rule and no out-of-scope rule: allowed.
+    InScope,
+    /// Matches an out-of-scope rule: refused, and not overridable (it was listed as off-limits).
+    OutOfScope,
+    /// Matches no rule: refused, but the user may override it for that one action.
+    Unlisted,
 }
 
 /// A host/port/path-prefix matcher. Starts simple; Stage 19 (#21) refines wildcards and paths.
@@ -159,6 +183,31 @@ pub struct ScopeRule {
     /// A URL path prefix the rule is limited to, for web targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
+}
+
+impl ScopeRule {
+    /// Whether this rule covers `host`:`port` — and `path`, for a rule limited to a web path. A
+    /// rule with a `path_prefix` never matches a connection that has no path (a raw TCP target).
+    pub fn matches(&self, host: &str, port: u16, path: Option<&str>) -> bool {
+        host_matches(&self.host, host)
+            && self.ports.as_ref().is_none_or(|ports| ports.contains(&port))
+            && match (&self.path_prefix, path) {
+                (Some(prefix), Some(p)) => p.starts_with(prefix.as_str()),
+                (Some(_), None) => false,
+                (None, _) => true,
+            }
+    }
+}
+
+/// Matches a host against a rule's host pattern: a single leading `*.` wildcard (`*.acme.com`
+/// covers `acme.com` and any subdomain), otherwise exact. Case is ignored.
+fn host_matches(pattern: &str, host: &str) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    let host = host.to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(base) => host == base || host.ends_with(&format!(".{base}")),
+        None => host == pattern,
+    }
 }
 
 /// How a CTF flag looks, so Stage 21 (#24) can recognise one, e.g. the regex `flag\{.*\}`.
@@ -215,4 +264,44 @@ pub enum ToolkitPreset {
     /// The smallest useful set; the default.
     #[default]
     Minimal,
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn rule(host: &str) -> ScopeRule {
+        ScopeRule { host: host.into(), ports: None, path_prefix: None }
+    }
+
+    #[test]
+    fn exact_and_wildcard_hosts_match() {
+        assert!(rule("acme.com").matches("acme.com", 443, None));
+        assert!(!rule("acme.com").matches("evil.com", 443, None));
+        let wild = rule("*.acme.com");
+        assert!(wild.matches("api.acme.com", 443, None));
+        assert!(wild.matches("acme.com", 443, None), "apex counts");
+        assert!(!wild.matches("acme.com.evil.com", 443, None));
+        assert!(rule("ACME.com").matches("acme.COM", 80, None), "case-insensitive");
+    }
+
+    #[test]
+    fn ports_and_paths_narrow_a_rule() {
+        let r = ScopeRule { host: "acme.com".into(), ports: Some(vec![80, 443]), path_prefix: None };
+        assert!(r.matches("acme.com", 443, None));
+        assert!(!r.matches("acme.com", 8080, None));
+        let web = ScopeRule { host: "acme.com".into(), ports: None, path_prefix: Some("/api/".into()) };
+        assert!(web.matches("acme.com", 443, Some("/api/users")));
+        assert!(!web.matches("acme.com", 443, Some("/admin")));
+        assert!(!web.matches("acme.com", 443, None), "a path rule doesn't cover a raw TCP target");
+    }
+
+    #[test]
+    fn out_of_scope_wins_and_unlisted_is_separate() {
+        let scope =
+            Scope { in_scope: vec![rule("*.acme.com")], out_of_scope: vec![rule("admin.acme.com")], ..Scope::empty() };
+        assert_eq!(scope.decide("api.acme.com", 443, None), ScopeDecision::InScope);
+        assert_eq!(scope.decide("admin.acme.com", 443, None), ScopeDecision::OutOfScope);
+        assert_eq!(scope.decide("other.com", 443, None), ScopeDecision::Unlisted);
+    }
 }
